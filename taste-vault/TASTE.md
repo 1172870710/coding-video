@@ -6,17 +6,18 @@
 
 | ID | 适用渲染器 | 视觉法则 | 实证项目 / 日期 | 量化边界 / Token 映射 |
 | :--- | :--- | :--- | :--- | :--- |
-| — | — | （待首个项目验收后写入） | — | — |
+| TV-PY-01 | python | 双色孔版×针管笔草图法则：严格 3 色无渐变，仅用离散圆点半调与 45° 斜线剖面；6fps 沸腾线与 12fps 拍二角色步进对比 0ms 系统瞬切；夜印满版蓝底叠珊瑚橙须先局部挖空 `blue<=0.08` 防混浊 | 常驻 / 2026-11-28 | `bg:#F2EAD9` `ink:#1A4286` `accent:#EB5C30` · `cell=4` · `step_fps<=12` · `boil_fps=6` |
 
 ## 可复用组件索引表
 
 | 组件名 | 渲染器 | 片段路径 | 用途 | 验收状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| — | — | — | — | — |
+| `riso_drafting_plates` | python | `taste-vault/snippets/python/riso_drafting_plates.py` | Token 驱动双色孔版油墨合成器、向量化 6fps 沸腾线、离散圆点半调光晕与夜印挖空算子 | PASS（常驻 165s 成片） |
 
 ## 反哺纪律
 
-1. **实证准入**：仅在 `taste-vault-retro` 盲评验收通过后登记；未经成片渲染验证的规则或片段严禁入库。
-2. **失败走防呆反哺**：画面毛病与踩雷参数直接写回 `anti-slop-director/references/<renderer>-slop.md` 或固化进 `code-video-design-system/scripts/validate_tokens.py`，不堆入本表。
-3. **成功走双路沉淀**：神级代码片段先剥离项目硬编码、改为读取 `look-tokens.json` 参数后存入 `taste-vault/snippets/<renderer>/`，再在本表追加 **1 行**索引。
-4. **终态精炼**：同类法则合并更新、过期条目直接淘汰，全文件严格保持精简。
+1. **可选参考、绝非约束**：本库仅作可选工具箱与实证参考，绝不限制后续项目自由发挥；严禁把具体风格例子、固定色比或单片做法写死为跨项目硬禁令。
+2. **实证准入**：仅在 `taste-vault-retro` 盲评验收通过后登记；未经成片渲染验证的规则或片段严禁入库。
+3. **失败仅防惰性**：仅记录“无动机默认惰性或明确技术硬伤”到 `anti-slop-director/references/<renderer>-slop.md`（或量化进 `validate_tokens.py`），严禁一刀切封杀有叙事动机的创作手法。
+4. **成功走双路沉淀**：神级代码片段先剥离项目硬编码、改为读取 `look-tokens.json` 参数后存入 `taste-vault/snippets/<renderer>/`，再在本表追加 **1 行**索引。
+5. **终态精炼**：同类法则合并更新、过期条目直接淘汰，全文件严格保持精简。

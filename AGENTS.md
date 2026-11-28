@@ -15,4 +15,5 @@
 - **淘汰即冷存**：淘汰方案/废稿进 `_archive/drafts/`，淘汰参考与旧版 JSON 进 `_archive/design_history/`，废版预览/拼板进 `_archive/discarded_media/`，冷区未经点名严禁读取或扫描；`adopted/` 定稿只引路径不重读。
 - **终态零废话**：`本期创作.md`（≤25 行）、`taste-vault/TASTE.md` 与设计 JSON 只写终态事实，不留修改理由或废案流水账。
 - **共享工具与交付**：FFmpeg / ffprobe / Edge / VoiceStudio / Playwright 绝对路径见 `tools/paths.json`；预览用 `tools/media_preview.py`，字幕用 `tools/voice_to_srt.py`；验收通过后立即停止追加 QA。
+- **吸取经验不设约束**：复盘、借鉴外部方法或更新 Skill / `TASTE.md` 时，只提炼抽象方法、底层因果与可复用原子技术，严禁把具体风格、案例、色比或单片成功做法固化成未来创作的硬性约束、强制模板或固定选项清单。
 - **临时文件**：放 `.codex_work/<任务>/`；已验证经验与组件索引见 `taste-vault/TASTE.md`。

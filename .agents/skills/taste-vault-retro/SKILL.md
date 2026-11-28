@@ -18,10 +18,8 @@ description: "MUST USE 每次渲染出预览 MP4/拼板后自动衔接，或当�
    - 要求子 Agent 按 `references/critique-rubric.md` 仅回传 **≤150 字毒舌缺陷清单**（或 `PASS`）。
 3. 盲评未 `PASS` 时，按缺陷清单回修场景或 Token 后重新渲染并复验；`PASS` 后立即停止追加 QA。
 
-## 二、双路反哺（Dual-Path Feedback）
-1. **防呆反哺（治毛病）**：
-   - 将本片暴露的新增廉价套路写回 `anti-slop-director/references/<renderer>-slop.md`（1 条精炼规则）。
-   - 若属可量化参数踩雷，补充进 `code-video-design-system/scripts/validate_tokens.py`。
-2. **资产沉淀（存精华，仅限 Critic PASS 后）**：
-   - 剥离项目耦合、改为读取 `look-tokens.json` 参数后，将可复用神级代码片段存入 `taste-vault/snippets/<renderer>/`。
-   - 在 `taste-vault/TASTE.md` 登记 **1 行** 实证法则或组件索引，严禁写入废话流水账。
+## 二、双路反哺（Dual-Path Feedback · 吸取经验不设创作约束）
+1. **防呆反哺（仅治无动机惰性与技术硬伤）**：
+   - 写回 `anti-slop-director/references/<renderer>-slop.md` 的规则仅限警惕无动机默认惰性与技术硬伤，严禁一刀切封杀正当创作手法或把具体案例写成硬禁令；属明确技术参数踩雷可补进 `validate_tokens.py`。
+2. **资产沉淀（仅作可选资产，严禁变强制约束，仅限 Critic PASS 后）**：
+   - 剥离项目耦合、改为读取 `look-tokens.json` 参数后，将可复用神级代码片段存入 `taste-vault/snippets/<renderer>/`，在 `taste-vault/TASTE.md` 登记 **1 行** 索引（严禁把单片审美固化为跨项目限制或写流水账）。
