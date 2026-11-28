@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VisualDNA",
+  "type": "object",
+  "required": [
+    "meta",
+    "value_and_chroma",
+    "material_and_medium",
+    "camera_identity",
+    "temporal_cadence",
+    "information_grid"
+  ],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["project", "aspect_ratio", "references", "recombination_map"],
+      "properties": {
+        "project": { "type": "string", "minLength": 1 },
+        "aspect_ratio": { "type": "string", "pattern": "^[0-9]+:[0-9]+$" },
+        "references": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 0
+        },
+        "recombination_map": {
+          "type": "object",
+          "required": [
+            "value_and_chroma",
+            "material_and_medium",
+            "camera_identity",
+            "temporal_cadence",
+            "information_grid"
+          ],
+          "additionalProperties": { "type": "string" }
+        },
+        "anti_copy_note": { "type": "string" }
+      }
+    },
+    "value_and_chroma": {
+      "type": "object",
+      "required": ["key_mode", "bg_hex_hint", "accent_hex_hint", "contrast_hierarchy", "chroma_ratio"],
+      "properties": {
+        "key_mode": { "type": "string", "enum": ["light", "dark", "high-contrast"] },
+        "bg_hex_hint": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "accent_hex_hint": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "contrast_hierarchy": { "type": "string" },
+        "chroma_ratio": { "type": "string" }
+      }
+    },
+    "material_and_medium": {
+      "type": "object",
+      "required": ["physical_medium", "surface_finish", "grain_level", "forbidden_surfaces"],
+      "properties": {
+        "physical_medium": { "type": "string" },
+        "surface_finish": { "type": "string" },
+        "grain_level": { "type": "string", "enum": ["none", "subtle", "medium", "heavy"] },
+        "forbidden_surfaces": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "camera_identity": {
+      "type": "object",
+      "required": ["projection_intent", "framing_rule", "motion_restraint"],
+      "properties": {
+        "projection_intent": { "type": "string", "enum": ["orthographic", "perspective-tele", "perspective-normal"] },
+        "framing_rule": { "type": "string" },
+        "motion_restraint": { "type": "string" }
+      }
+    },
+    "temporal_cadence": {
+      "type": "object",
+      "required": ["target_step_fps", "beat_hold_style", "easing_character"],
+      "properties": {
+        "target_step_fps": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "beat_hold_style": { "type": "string" },
+        "easing_character": { "type": "string" }
+      }
+    },
+    "information_grid": {
+      "type": "object",
+      "required": ["layout_grid", "hero_zone", "subtitle_band_pct"],
+      "properties": {
+        "layout_grid": { "type": "string" },
+        "hero_zone": { "type": "string" },
+        "subtitle_band_pct": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0, "maximum": 1 },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    }
+  }
+}

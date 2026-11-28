@@ -1,0 +1,8 @@
+{
+  "ffmpeg": "<PATH_TO_FFMPEG>",
+  "ffprobe": "<PATH_TO_FFPROBE>",
+  "edge": "<PATH_TO_EDGE>",
+  "voicestudio_exe": "<PATH_TO_VOICESTUDIO_EXE>",
+  "voicestudio_url": "http://127.0.0.1:3900",
+  "playwright_node_modules": "<PATH_TO_PLAYWRIGHT_NODE_MODULES>"
+}

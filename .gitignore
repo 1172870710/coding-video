@@ -1,0 +1,32 @@
+# Python & Node caches
+__pycache__/
+*.py[cod]
+node_modules/
+
+# Scratch & temp dirs
+.codex_work/
+.tmp*/
+
+# Media renders & audio deliverables
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+预览/
+delivery/
+_archive/discarded_media/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Local video projects (excluded from public repo)
+projects/*
+!projects/.gitkeep
+!projects/_archive/
+projects/_archive/*
+!projects/_archive/.gitkeep
+
+# Machine-specific local tool paths (see tools/paths.example.json)
+tools/paths.json

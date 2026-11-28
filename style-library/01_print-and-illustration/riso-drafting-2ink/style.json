@@ -1,0 +1,35 @@
+{
+  "id": "riso-drafting-2ink",
+  "name": "工业针管笔制图 × Risograph 双色孔版",
+  "category": "01_print-and-illustration",
+  "secondary_tags": [
+    "02_drafting-and-blueprint",
+    "03_retro-os-and-pixel"
+  ],
+  "source_project": "常驻",
+  "palette": {
+    "paper_cream": "#F2EAD9",
+    "ink_primary_blue": "#1A4286",
+    "ink_accent_coral": "#EB5C30"
+  },
+  "ratio_90_9_1": {
+    "day": "90% 暖米白粗颗粒未涂布棉纸 + 稀疏 32px 十字工程网格 / 9% 普鲁士蓝针管笔结构 / 1% 珊瑚橙戏眼与扫描虚线",
+    "night": "90% 普鲁士蓝满版夜印底 / 9% 反白留纸结构与 45 度剖面斜线 / 1% 挖空叠印珊瑚橙纯圆点半调光晕与核心异物"
+  },
+  "physical_signatures": [
+    "320x180 逻辑低清像素基准、整数倍最近邻锐利边缘、零抗锯齿",
+    "沸腾针管笔细线（Boiling Line）每 4 帧重抖 + 2px 十字出头角",
+    "纯圆点半调网点（Halftone Dots）替代一切平滑渐变与柔光",
+    "双色油墨正片叠底 + (+2, +1) 逻辑像素故意错版",
+    "45 度技术剖面斜线阴影与无文字工程尺寸标注符号"
+  ],
+  "forbidden": [
+    "平滑线性/径向渐变与高斯模糊柔光",
+    "第三色高饱和主墨或赛博霓虹紫",
+    "画面正文文字或数字标签"
+  ],
+  "samples": {
+    "day": "day_sample.png",
+    "night": "night_sample.png"
+  }
+}
