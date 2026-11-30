@@ -13,7 +13,7 @@
 projects/<项目名>/
 ├── 本期创作.md              # ≤25 行终态卡（含 renderer 与资产路径）
 ├── adopted/                 # 【热区·定稿 LOCKED】story.md / audio/ / subtitles/（只引路径不重读）
-├── design/                  # 【热区·单向契约】visual-dna.json / constraints.json / look-tokens.json
+├── design/                  # 【热区·单向契约】visual-dna.json / constraints.json / look-tokens.json / world-spec.json
 ├── timeline/                # 【热区·时间基】shots.json / voice-plan.json
 ├── src/                     # 【热区·渲染源码】当前生效代码
 ├── delivery/                # 【交付区】最终 MP4 + 外置 SRT

@@ -87,8 +87,9 @@ def check_builtin_rules(tokens: Dict, failures: List[Tuple[str, str]]) -> None:
         if val is None:
             failures.append(("schema_palette", f"palette.{key} missing or invalid hex"))
 
-    # 1. Dark background + neon purple/magenta high-saturation combo
-    if bg_rgb is not None and relative_luminance(bg_rgb) < 0.12:
+    # 1. Dark background + neon purple/magenta high-saturation combo (exemptable)
+    neon_exempt = ("allow_neon_purple" in exemptions) or ("neon_purple" in exemptions)
+    if bg_rgb is not None and relative_luminance(bg_rgb) < 0.12 and not neon_exempt:
         suspects: List[Tuple[str, object]] = [("palette.accent", palette.get("accent"))]
         if isinstance(palette.get("colors"), list):
             for idx, item in enumerate(palette["colors"]):
@@ -98,7 +99,7 @@ def check_builtin_rules(tokens: Dict, failures: List[Tuple[str, str]]) -> None:
             if rgb is not None and is_neon_purple_magenta(rgb):
                 failures.append((
                     "no_dark_neon_purple",
-                    f"dark bg ({palette.get('bg')}) combined with neon purple/magenta {label}={hex_val}",
+                    f"dark bg ({palette.get('bg')}) combined with neon purple/magenta {label}={hex_val} (add 'allow_neon_purple' to meta.exemptions if intentional)",
                 ))
 
     # 2. Unexempted bloom.enabled == true or bloom.strength > 0.30
@@ -119,7 +120,8 @@ def check_builtin_rules(tokens: Dict, failures: List[Tuple[str, str]]) -> None:
                 f"bloom enabled={enabled}, strength={strength} without explicit exemption",
             ))
 
-    # 3. roughness_range lower bound >= 0.25
+    # 3. roughness_range lower bound >= 0.25 (exemptable for glossy/wet/mirror/toy styles)
+    roughness_exempt = ("allow_low_roughness" in exemptions) or ("low_roughness" in exemptions)
     roughness = material.get("roughness_range")
     if not isinstance(roughness, list) or len(roughness) != 2:
         failures.append(("schema_material", "material.roughness_range must be a [min, max] pair"))
@@ -128,8 +130,8 @@ def check_builtin_rules(tokens: Dict, failures: List[Tuple[str, str]]) -> None:
             r_min, r_max = float(roughness[0]), float(roughness[1])
             if r_min > r_max:
                 failures.append(("schema_material", f"roughness_range min ({r_min}) > max ({r_max})"))
-            elif r_min < 0.25:
-                failures.append(("min_roughness_floor", f"roughness_range lower bound {r_min} < 0.25"))
+            elif r_min < 0.25 and not roughness_exempt:
+                failures.append(("min_roughness_floor", f"roughness_range lower bound {r_min} < 0.25 (add 'allow_low_roughness' to meta.exemptions if intentional)"))
         except (TypeError, ValueError):
             failures.append(("schema_material", "material.roughness_range items must be numeric"))
 

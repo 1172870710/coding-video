@@ -23,6 +23,7 @@ description: "私人编剧：用于故事探索、人物与冲突设计、完整
 按需诊断入口（仅在遇到对应卡点时读取）：
 - 卡壳、流水账、只有设定没事件或需要连锁推演时，读 [story-diagnostics.md](references/story-diagnostics.md)。
 - 笑点发平、包袱失灵或说教味重时，读 [joke-engineering.md](references/joke-engineering.md)。
+- 首轮构思落套、张力靠说教硬讲，或旁白/台词书面腔重时，读 [craft-methods.md](references/craft-methods.md)（统计边缘推进 / 悖论具身化 / 听觉口播压缩）。
 
 ## 探索与选择故事
 

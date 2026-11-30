@@ -3,12 +3,13 @@
 本工作区专用于**代码驱动视频**（`threejs | canvas | python`），严禁引入 Flow 生视频或旧火柴人引擎假设。
 
 ## 按产物缺口自动路由（无需用户点名 Skill）
-接到开新片、改画风或出片验收任务时，检查 `projects/<项目>/design/` 终态产物并自动串联加载（仅局部改现有代码或台词、且已有 `look-tokens.json` 时不重跑前置）：
-1. 缺 `visual-dna.json`（有参考或需定风格）→ `visual-dna-extractor`
-2. 缺 `constraints.json` → `anti-slop-director`
-3. 缺已 `validate_tokens.py PASS` 的 `look-tokens.json` → `code-video-design-system`（未 `PASS` 禁写场景代码）
-4. 已渲染预览 MP4 待审 / 复盘沉淀 → `taste-vault-retro`（3×3 拼板独立盲评并双路反哺）
-5. `look-tokens.json` 已就绪 → 按 `本期创作.md` 声明的 `renderer: threejs | canvas | python` 只读对应 **1 份** `adapters/<renderer>/API.md` 与 `references/<renderer>-slop.md`（禁读其他渲染器或适配器实现源码）。
+接到开新片、改画风、试看迭代或出片验收任务时，检查 `projects/<项目>/design/` 终态产物并自动串联加载（仅局部改文案/修 bug 且已有 `look-tokens.json` 时不重跑前置 LookDev；凡涉及构图、运镜、节奏或试看迭代，始终保持 `code-director` 总控视角）：
+1. **全片视听总控（最高优先级）** → `code-director`（开新片先做 Step 0 创新发散与画幅/奇观总定调；`look-tokens.json` PASS 后执行 Phase 1 验世界 `world-spec.json` → Phase 2 稳镜实拍 `timeline/shots.json`；纯 2D 图表片跳过 Phase 1）
+2. 缺 `visual-dna.json`（有参考或需定风格）→ `visual-dna-extractor`
+3. 缺 `constraints.json` → `anti-slop-director`
+4. 缺已 `validate_tokens.py PASS` 的 `look-tokens.json` → `code-video-design-system`（未 `PASS` 禁写场景代码）
+5. 已渲染预览 MP4 待审 / 复盘沉淀 → `taste-vault-retro`（3×3 拼板独立盲评、多镜切点核查与双路反哺）
+6. `look-tokens.json` 已就绪 → 按 `本期创作.md` 声明的 `renderer: threejs | canvas | python` 只读对应 **1 份** `adapters/<renderer>/API.md` 与 `references/<renderer>-slop.md`（禁读其他渲染器或适配器实现源码）。
 
 ## 工作区纪律
 - **项目归类与最小读取**：在制项目放 `projects/<项目名>/`，完结整目录迁入 `projects/_archive/`；各阶段严守 [README.md](README.md) 的标准目录与最小读取白名单矩阵，不跨阶段串读无关文件。
