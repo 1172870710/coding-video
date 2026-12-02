@@ -37,5 +37,5 @@ projects/<项目名>/
 | **编剧 / 改故事** | `本期创作.md` + `adopted/story.md` | `design/`、`src/`、`adapters/`、`_archive/` |
 | **抽 DNA / 定约束 / 算 Token** | 仅上一环 1 个 JSON + 对应 Skill | 原图（算 Token 时）、剧本全文、`src/`、`_archive/` |
 | **写 / 调渲染代码** | `本期创作.md` + `design/look-tokens.json` + `timeline/` + 对应 1 份 `API.md` | 原图、`visual-dna.json`、`adapters/` 源码、`_archive/` |
-| **盲评视觉验收** | 3×3 拼板 + `design/constraints.json` + `critique-rubric.md` | `src/` 代码、`adopted/story.md`、调试历史 |
+| **拼板视觉验收** | 3×3 拼板 + `design/constraints.json` + `critique-rubric.md` | `src/` 代码、`adopted/story.md` |
 | **配音 / 字幕 / 混音** | `本期创作.md` + `timeline/` + `adopted/audio/` + `adopted/subtitles/` | `src/`、`design/`、`_archive/` |

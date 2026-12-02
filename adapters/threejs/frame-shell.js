@@ -3,7 +3,17 @@ import { loadLookTokens, quantizeTime } from './token-loader.js';
 
 export { loadLookTokens, quantizeTime };
 export { getWorldBox, placeOnTop, attachTo, placeOnSlope, autoFrame } from './layout-engine.js';
-export { createActorRig } from './actor-rig.js';
+export { createActorRig, createCutoutProp } from './actor-rig.js';
+export {
+  extrudeShape,
+  createStaircase,
+  latheProfile,
+  repeatInstanced,
+  createProceduralPBR,
+  createProceduralEnv,
+} from './scene-primitives.js';
+export { buildTownKit, buildOrbitKit } from './world-kits/index.js';
+export { bootEpisode, aimAtScreenPoint, evaluateShotTime } from './episode-player.js';
 
 const TONE_MAP = {
   none: THREE.NoToneMapping,
@@ -132,6 +142,11 @@ export async function bootThreeApp({ buildScene, tokensUrl, timelineUrl, canvas 
     } else if (controller && typeof controller.update === 'function') {
       controller.update(qt, meta);
     }
+    scene.traverse((obj) => {
+      if (obj.userData?.billboard && typeof obj.userData.faceCamera === 'function') {
+        obj.userData.faceCamera(camera);
+      }
+    });
     if (controller && typeof controller.render === 'function') {
       controller.render(qt, meta);
     } else {

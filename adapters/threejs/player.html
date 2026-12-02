@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>CodeVideo Episode Player</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      display: grid;
+      place-items: center;
+    }
+    #frame {
+      display: block;
+      max-width: 100vw;
+      max-height: 100vh;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/_ext_three/build/three.module.js",
+        "three/addons/": "/_ext_three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="frame"></canvas>
+  <script type="module">
+    import { bootEpisode } from './episode-player.js';
+    const params = new URLSearchParams(location.search);
+    await bootEpisode({
+      episodeUrl: params.get('episode'),
+      customUrl: params.get('custom') || undefined,
+    });
+  </script>
+</body>
+</html>

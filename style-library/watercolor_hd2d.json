@@ -1,0 +1,80 @@
+{
+  "name": "watercolor_hd2d",
+  "description": "Soft pastel watercolor/gouache 3D + fine charcoal outlines (#363E52) + HD-2D actor palette with dark-slate readable ground contrast",
+  "background": "#34567A",
+  "tokens": {
+    "palette": {
+      "mode": "dark",
+      "bg": "#34567A",
+      "surface": "#466A8E",
+      "ink": "#F7F4EA",
+      "muted_ink": "#D4DFE8",
+      "accent": "#E4C57D",
+      "shadow": "#1E324A",
+      "subtitle_fg": "#FAF7EE",
+      "subtitle_bg": "#223854"
+    },
+    "camera": {
+      "projection": "perspective",
+      "fov": 45
+    },
+    "material": {
+      "medium": "soft-pastel-watercolor-gouache-charcoal-outline",
+      "roughness_range": [0.55, 0.9],
+      "metalness_range": [0.0, 0.1]
+    },
+    "postprocess": {
+      "bloom": { "enabled": false, "strength": 0.0, "threshold": 1.0, "radius": 0.0 },
+      "vignette": 0.08,
+      "tone_mapping": "ACESFilmic"
+    }
+  },
+  "lighting": {
+    "sky": "#DCE8F5",
+    "ground": "#3A4958",
+    "hemiIntensity": 0.98,
+    "sunColor": "#FFF4DE",
+    "sunIntensity": 1.88,
+    "sunPosition": [9, 15, 11],
+    "ibl": true,
+    "shadows": true
+  },
+  "worldMaterials": {
+    "town": {
+      "ground": "#2F3D4B",
+      "plaza": "#3A4857",
+      "curb": "#24303C",
+      "road": "#425160",
+      "walls": ["#F4EFE2", "#DCE6DC", "#EED9C4", "#D8E2EC"],
+      "roofs": ["#C97057", "#5B748C", "#8F6D59"],
+      "trim": "#363E52",
+      "window": "#2A3E54",
+      "accent": "#E4C57D",
+      "foliage": "#5E8B63",
+      "trunk": "#5C4738",
+      "stone": "#546372",
+      "water": "#46708E",
+      "lantern": "#FCE49C"
+    },
+    "orbit": {
+      "hull": "#EAE6DA",
+      "hullDark": "#3B4F66",
+      "deck": "#2D3B4A",
+      "truss": "#4C6075",
+      "solar": "#24476E",
+      "accent": "#E4C57D",
+      "glass": "#92C2DC",
+      "earthOcean": "#2E567A",
+      "earthLand": "#6F9E72",
+      "atmosphere": "#7CB4DC",
+      "cloud": "#F7F4EA"
+    },
+    "callout": {
+      "bg": "#F7F4EA",
+      "border": "#363E52",
+      "text": "#1D2A38",
+      "subtext": "#4C5E72",
+      "accent": "#D97E5B"
+    }
+  }
+}

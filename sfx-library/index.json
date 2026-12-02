@@ -1,0 +1,12 @@
+{
+  "implosion": { "file": "implosion.wav", "defaultGain": 0.72, "description": "Near-field implosion / suction hit" },
+  "zap": { "file": "zap.wav", "defaultGain": 0.65, "description": "High-energy electrical / plasma zap" },
+  "ambient_park": { "file": "ambient_park.wav", "defaultGain": 0.24, "description": "Outdoor city plaza bird & breeze ambience" },
+  "whoosh": { "file": "whoosh.wav", "defaultGain": 0.68, "description": "Metallic fast pass / camera whoosh" },
+  "tick": { "file": "tick.wav", "defaultGain": 0.45, "description": "Stopwatch / time-dilation mechanical tick" },
+  "impact": { "file": "impact.wav", "defaultGain": 0.80, "description": "Heavy physical impact punch" },
+  "pop": { "file": "pop.wav", "defaultGain": 0.62, "description": "Crisp cork / object pop" },
+  "boom": { "file": "boom.wav", "defaultGain": 0.85, "description": "Deep blast / explosion tail" },
+  "ambient_space": { "file": "ambient_space.wav", "defaultGain": 0.26, "description": "Orbital / deep-space low drone" },
+  "snap": { "file": "snap.wav", "defaultGain": 0.70, "description": "Crisp snap / umbrella or latch pop" }
+}
