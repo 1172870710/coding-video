@@ -106,6 +106,7 @@ export async function bootCanvasApp({ renderFrame, tokensUrl, timelineUrl, canva
 
   if (typeof window !== 'undefined') {
     window.__renderAt = renderAt;
+    window.__codeVideo = { renderer: 'canvas', canvas: targetCanvas, ctx, tokens, timeline };
     window.addEventListener('hf-seek', ({ detail }) => renderAt(detail?.time ?? 0));
   }
 

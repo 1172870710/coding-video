@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { loadLookTokens, quantizeTime } from './token-loader.js';
 
 export { loadLookTokens, quantizeTime };
+export { getWorldBox, placeOnTop, attachTo, placeOnSlope, autoFrame } from './layout-engine.js';
+export { createActorRig } from './actor-rig.js';
 
 const TONE_MAP = {
   none: THREE.NoToneMapping,
@@ -140,6 +142,7 @@ export async function bootThreeApp({ buildScene, tokensUrl, timelineUrl, canvas 
 
   if (typeof window !== 'undefined') {
     window.__renderAt = renderAt;
+    window.__codeVideo = { renderer: 'threejs', scene, camera, threeRenderer: renderer, tokens, timeline, canvas: targetCanvas, THREE };
     window.addEventListener('hf-seek', ({ detail }) => renderAt(detail?.time ?? 0));
   }
 
