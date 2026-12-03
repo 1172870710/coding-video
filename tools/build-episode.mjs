@@ -1,12 +1,14 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { basename, dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { normalizeEpisodeTimeline } from '../adapters/threejs/timeline-normalize.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -42,15 +44,19 @@ function printUsage() {
       'Options:',
       '  --episode <path>       Path to episode.json or project directory (required)',
       '  --out <mp4Path>        Output MP4 path (default: <projectDir>/delivery/<id>.mp4)',
+      '  --in-video <mp4Path>   Source MP4 for --stage audio (default: --out path)',
       '  --audio <wavPath>      Optional audio file to mux',
       '  --source-text <path>   Optional source text for voice_to_srt.py (requires --audio)',
       '  --lang <zh|en>         Language code for voice_to_srt.py (default: zh)',
       '  --fps <n>              Override FPS (default: episode.fps || 30)',
       '  --width <n>            Override width, forced even (default: episode.width || 1080)',
       '  --mode <mode>          film | walkthrough (default: film)',
-      '  --stage <stage>        all | frames | encode (default: all)',
+      '  --stage <stage>        all | frames | encode | audio (default: all)',
       '  --frames-dir <dir>     Temp JPEG frames dir for frames/encode stages',
       '  --keep-frames          Keep frames-dir after encode completes',
+      '  --cache                Enable shot-level incremental video cache',
+      '  --no-cache             Disable shot-level incremental cache (default)',
+      '  --cache-dir <dir>      Shot cache dir (default: <projectDir>/.cache/shots)',
       '  --skip-lint            Skip spatial-linter.mjs gate',
       '  --draft                Fast draft preset (540w @ 15fps unless overridden)',
       '  --shots <id1,id2>      Render only selected shot IDs slice',
@@ -65,6 +71,7 @@ function parseArgs(argv) {
   const opts = {
     episode: null,
     out: null,
+    inVideo: null,
     audio: null,
     sourceText: null,
     lang: 'zh',
@@ -74,6 +81,8 @@ function parseArgs(argv) {
     stage: 'all',
     framesDir: null,
     keepFrames: false,
+    cache: false,
+    cacheDir: null,
     skipLint: false,
     draft: false,
     shots: null,
@@ -98,6 +107,9 @@ function parseArgs(argv) {
       case '--out':
         opts.out = resolve(next());
         break;
+      case '--in-video':
+        opts.inVideo = resolve(next());
+        break;
       case '--audio':
         opts.audio = resolve(next());
         break;
@@ -121,8 +133,8 @@ function parseArgs(argv) {
         break;
       case '--stage':
         opts.stage = String(next()).toLowerCase();
-        if (!['all', 'frames', 'encode'].includes(opts.stage)) {
-          throw new Error(`Invalid --stage "${opts.stage}". Expected all|frames|encode`);
+        if (!['all', 'frames', 'encode', 'audio'].includes(opts.stage)) {
+          throw new Error(`Invalid --stage "${opts.stage}". Expected all|frames|encode|audio`);
         }
         break;
       case '--frames-dir':
@@ -130,6 +142,15 @@ function parseArgs(argv) {
         break;
       case '--keep-frames':
         opts.keepFrames = true;
+        break;
+      case '--cache':
+        opts.cache = true;
+        break;
+      case '--no-cache':
+        opts.cache = false;
+        break;
+      case '--cache-dir':
+        opts.cacheDir = resolve(next());
         break;
       case '--skip-lint':
         opts.skipLint = true;
@@ -174,6 +195,35 @@ function isInsideDir(baseDir, candidatePath) {
   const normBase = resolve(baseDir);
   const normCand = resolve(candidatePath);
   return normCand === normBase || normCand.startsWith(normBase + sep);
+}
+
+function sanitizeKey(raw, fallback = 'shot') {
+  const clean = String(raw ?? fallback).replace(/[^a-zA-Z0-9_-]/g, '_');
+  return clean || fallback;
+}
+
+function canonicalize(val) {
+  if (val === null || val === undefined) return val;
+  if (Array.isArray(val)) return val.map(canonicalize);
+  if (typeof val === 'object') {
+    const out = {};
+    for (const k of Object.keys(val).sort()) {
+      const v = val[k];
+      if (v !== undefined) out[k] = canonicalize(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+function sha256Hex(data) {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+async function hashFileIfExists(filePath) {
+  if (!filePath || !(await isFile(filePath))) return null;
+  const buf = await readFile(filePath);
+  return sha256Hex(buf);
 }
 
 async function loadPlaywright(playwrightNodeModules) {
@@ -316,6 +366,63 @@ function buildFfmpegArgs({ pipeMode, fps, framesPattern, audio, audioOffset = 0,
   ];
 }
 
+function buildShotCacheFfmpegArgs({ pipeMode, fps, framesPattern, outMp4 }) {
+  const inputArgs = pipeMode
+    ? ['-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0']
+    : ['-framerate', String(fps), '-i', framesPattern];
+  return [
+    '-y',
+    ...inputArgs,
+    '-an',
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    '-crf',
+    '18',
+    '-g',
+    String(fps),
+    '-keyint_min',
+    String(fps),
+    '-sc_threshold',
+    '0',
+    '-bf',
+    '0',
+    '-video_track_timescale',
+    '90000',
+    '-movflags',
+    '+faststart',
+    outMp4,
+  ];
+}
+
+async function probeMediaDuration(paths, mediaPath, fallbackDuration) {
+  const ffprobePath = paths.ffprobe
+    ? paths.ffprobe
+    : paths.ffmpeg
+      ? resolve(dirname(paths.ffmpeg), extname(paths.ffmpeg) === '.exe' ? 'ffprobe.exe' : 'ffprobe')
+      : null;
+  if (!ffprobePath || !(await isFile(ffprobePath))) return fallbackDuration;
+  try {
+    const res = await runCommandCapture(ffprobePath, [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration',
+      '-of',
+      'default=noprint_wrappers=1:nokey=1',
+      mediaPath,
+    ]);
+    if (res.code === 0) {
+      const parsed = Number(res.stdout.trim());
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  } catch {
+    // Fall back to episode duration
+  }
+  return fallbackDuration;
+}
+
 async function resolveSfxCuePath(clip, projectDir, sfxIndex) {
   const key = String(clip ?? '').trim();
   if (!key) throw new Error('SFX cue is missing "clip"');
@@ -426,6 +533,254 @@ async function mixEpisodeAudio({ ffmpegPath, episode, episodeId, projectDir, ran
   return { mixedWav };
 }
 
+async function computeShotCachePlan({ episode, projectDir, width, height, fps, mode, duration, cacheDir, framesDir }) {
+  const shots = Array.isArray(episode.shots) ? episode.shots : [];
+  let styleFileHash = null;
+  if (typeof episode.style === 'string' && episode.style.trim()) {
+    const rawStyle = episode.style.trim();
+    const stylePath = rawStyle.includes('/') || rawStyle.endsWith('.json')
+      ? resolve(projectDir, rawStyle)
+      : resolve(WORKSPACE_ROOT, 'style-library', `${rawStyle}.json`);
+    styleFileHash = await hashFileIfExists(stylePath);
+  }
+
+  let tokensFileHash = null;
+  if (typeof episode.tokens === 'string' && episode.tokens.trim()) {
+    tokensFileHash = await hashFileIfExists(resolve(projectDir, episode.tokens));
+  }
+
+  const customJsHash = typeof episode.custom === 'string' && episode.custom.trim()
+    ? await hashFileIfExists(resolve(projectDir, episode.custom))
+    : null;
+
+  const globalVisualConfig = {
+    cacheVersion: 1,
+    width,
+    height,
+    fps,
+    mode,
+    style: episode.style ?? null,
+    styleFileHash,
+    tokens: episode.tokens ?? null,
+    tokensFileHash,
+    tokensOverride: episode.tokensOverride ?? null,
+    background: episode.background ?? null,
+    lighting: episode.lighting ?? null,
+    worldMaterials: episode.worldMaterials ?? null,
+    actors: episode.actors ?? [],
+    customJsHash,
+  };
+
+  const allCallouts = Array.isArray(episode.callouts) ? episode.callouts : [];
+  const worldsMap = episode.worlds && typeof episode.worlds === 'object' && !Array.isArray(episode.worlds)
+    ? episode.worlds
+    : null;
+  const firstWorldName = worldsMap ? Object.keys(worldsMap)[0] : null;
+  const totalEndFrame = Math.max(shots.length, Math.round(duration * fps));
+
+  const planShots = [];
+  for (let i = 0; i < shots.length; i += 1) {
+    const shot = shots[i];
+    const shotId = String(shot?.id ?? `shot_${String(i + 1).padStart(2, '0')}`);
+    const safeShotId = sanitizeKey(shotId, `s${i + 1}`);
+    const startFrame = Math.round((Number(shot.start) || 0) * fps);
+    const nextStartFrame = i === shots.length - 1
+      ? totalEndFrame
+      : Math.round((Number(shots[i + 1]?.start) || Number(shot.end) || 0) * fps);
+    const endFrame = Math.max(startFrame + 1, nextStartFrame);
+    const frameCount = endFrame - startFrame;
+
+    const worldKey = shot.world && worldsMap?.[shot.world]
+      ? shot.world
+      : firstWorldName;
+    const activeWorldDef = worldsMap
+      ? (worldKey ? { name: worldKey, def: worldsMap[worldKey] } : null)
+      : (episode.world ?? null);
+
+    const { start: _omitStart, end: _omitEnd, ...shotNoBounds } = shot;
+    const usesGlobalActorTime = Object.values(shot.actorPoses ?? {}).some(
+      (p) => p && typeof p === 'object' && p.globalTime === true
+    );
+    const shotHashPayload = {
+      ...shotNoBounds,
+      duration: Number(shot.duration ?? (shot.end - shot.start)),
+      frameCount,
+      ...(customJsHash || usesGlobalActorTime ? { shotStart: Number(shot.start) || 0 } : {}),
+    };
+
+    const relevantCallouts = allCallouts
+      .filter((c) => {
+        if (!c) return false;
+        const sMatch = (!c.shot || c.shot === shot.id)
+          && (!Array.isArray(c.shots) || c.shots.includes(shot.id));
+        if (!sMatch) return false;
+        const cStart = Number(c.start ?? 0);
+        const cEnd = c.end === undefined ? Infinity : Number(c.end);
+        return cEnd >= Number(shot.start) && cStart <= Number(shot.end);
+      })
+      .map((c) => {
+        const { start: rawCStart, end: rawCEnd, ...restC } = c;
+        const cStart = Number(rawCStart ?? 0);
+        const cEnd = rawCEnd === undefined ? null : Number(rawCEnd);
+        return {
+          ...restC,
+          relStart: Number((cStart - Number(shot.start)).toFixed(6)),
+          relEnd: cEnd === null ? null : Number((cEnd - Number(shot.start)).toFixed(6)),
+        };
+      });
+
+    const fullPayload = canonicalize({
+      global: globalVisualConfig,
+      world: activeWorldDef,
+      shot: shotHashPayload,
+      callouts: relevantCallouts,
+    });
+    const hash = sha256Hex(JSON.stringify(fullPayload)).slice(0, 12);
+    const cacheMp4 = resolve(cacheDir, `${safeShotId}_${hash}.mp4`);
+    const hit = await isFile(cacheMp4);
+    const shotFramesDir = resolve(framesDir, 'shots', `${safeShotId}_${hash}`);
+
+    planShots.push({
+      index: i,
+      id: shotId,
+      safeId: safeShotId,
+      hash,
+      start: Number(shot.start),
+      end: Number(shot.end),
+      duration: Number(shot.duration),
+      startFrame,
+      endFrame,
+      frameCount,
+      cacheMp4,
+      framesDir: shotFramesDir,
+      hit,
+    });
+  }
+
+  const hits = planShots.filter((s) => s.hit).length;
+  return {
+    cacheDir,
+    shots: planShots,
+    hits,
+    misses: planShots.length - hits,
+    total: planShots.length,
+  };
+}
+
+async function runPostMuxSteps({ opts, outMp4, boardPathOut }) {
+  let srtPath = null;
+  if (opts.audio && opts.sourceText) {
+    const outSrt = outMp4.replace(/\.mp4$/i, '.srt');
+    const outReport = resolve(dirname(outMp4), `${basename(outMp4, extname(outMp4))}_srt_report.json`);
+    const srtRes = await runCommandCapture('python', [
+      VOICE_TO_SRT_SCRIPT,
+      '--audio',
+      opts.audio,
+      '--source-text-file',
+      opts.sourceText,
+      '--language',
+      opts.lang || 'zh',
+      '--output-srt',
+      outSrt,
+      '--report-json',
+      outReport,
+      '--overwrite',
+    ]);
+    if (srtRes.code !== 0) {
+      throw new Error(`voice_to_srt.py failed: ${srtRes.stderr || srtRes.stdout}`);
+    }
+    srtPath = outSrt;
+  }
+
+  let boardPath = boardPathOut ?? null;
+  if (opts.board && !boardPath) {
+    const prevRes = await runCommandCapture('python', [
+      MEDIA_PREVIEW_SCRIPT,
+      '--out-dir',
+      dirname(outMp4),
+      'video',
+      outMp4,
+      '--frames',
+      '9',
+      '--cols',
+      '3',
+    ]);
+    if (prevRes.code !== 0) {
+      throw new Error(`media_preview.py failed: ${prevRes.stderr || prevRes.stdout}`);
+    }
+    const match = prevRes.stdout.match(/preview=([^\s]+)/);
+    boardPath = match ? resolve(match[1]) : null;
+  }
+
+  return { srtPath, boardPath };
+}
+
+async function concatCachedShotsAndMux({ paths, episode, episodeId, projectDir, opts, duration, planShots, framesDir, outMp4 }) {
+  await mkdir(dirname(outMp4), { recursive: true });
+  await mkdir(framesDir, { recursive: true });
+  const concatFile = resolve(framesDir, 'concat.txt');
+  const concatBody = planShots
+    .map((s) => `file '${s.cacheMp4.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`)
+    .join('\n') + '\n';
+  await writeFile(concatFile, concatBody, 'utf8');
+
+  let tempMixedWav = null;
+  try {
+    const mixRes = await mixEpisodeAudio({
+      ffmpegPath: paths.ffmpeg,
+      episode,
+      episodeId,
+      projectDir,
+      rangeStart: 0,
+      duration,
+      narrationAudio: opts.audio,
+      outDir: dirname(outMp4),
+    });
+    tempMixedWav = mixRes.mixedWav;
+    const effectiveAudio = tempMixedWav || opts.audio;
+
+    const concatArgs = [
+      '-y',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      concatFile,
+    ];
+    if (effectiveAudio) {
+      concatArgs.push(
+        '-i',
+        effectiveAudio,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '48000',
+        '-shortest'
+      );
+    } else {
+      concatArgs.push('-c:v', 'copy');
+    }
+    concatArgs.push('-movflags', '+faststart', outMp4);
+
+    const ffRes = await runCommandCapture(paths.ffmpeg, concatArgs);
+    if (ffRes.code !== 0) {
+      throw new Error(`ffmpeg concat failed (${ffRes.code}): ${ffRes.stderr.slice(-1200)}`);
+    }
+  } finally {
+    if (tempMixedWav) await rm(tempMixedWav, { force: true }).catch(() => {});
+    await rm(concatFile, { force: true }).catch(() => {});
+  }
+}
+
 async function main() {
   let opts;
   try {
@@ -454,7 +809,8 @@ async function main() {
   }
 
   const paths = JSON.parse(await readFile(PATHS_FILE, 'utf8'));
-  const episode = JSON.parse(await readFile(episodeFile, 'utf8'));
+  const rawEpisode = JSON.parse(await readFile(episodeFile, 'utf8'));
+  const episode = normalizeEpisodeTimeline(rawEpisode);
   const projectDir = dirname(episodeFile);
   const episodeId = String(episode.id || basename(projectDir) || 'episode');
 
@@ -485,9 +841,136 @@ async function main() {
 
   const outMp4 = opts.out ?? resolve(projectDir, 'delivery', `${episodeId}.mp4`);
   const framesDir = opts.framesDir ?? resolve(WORKSPACE_ROOT, '.codex_work', `build_${episodeId}_frames`);
+  const cacheDir = opts.cacheDir ?? resolve(projectDir, '.cache', 'shots');
   let lintStatus = 'SKIPPED';
 
+  if (opts.stage === 'audio') {
+    const inVideo = opts.inVideo ?? outMp4;
+    if (!(await isFile(inVideo))) {
+      throw new Error(`--stage audio source video not found: ${inVideo}`);
+    }
+    const probedDuration = await probeMediaDuration(paths, inVideo, duration);
+    await mkdir(dirname(outMp4), { recursive: true });
+    const tmpMp4 = resolve(dirname(outMp4), `${basename(outMp4, extname(outMp4))}.remux_tmp.mp4`);
+    let tempMixedWav = null;
+    try {
+      const mixRes = await mixEpisodeAudio({
+        ffmpegPath: paths.ffmpeg,
+        episode,
+        episodeId,
+        projectDir,
+        rangeStart: 0,
+        duration: probedDuration,
+        narrationAudio: opts.audio,
+        outDir: dirname(outMp4),
+      });
+      tempMixedWav = mixRes.mixedWav;
+      const effectiveAudio = tempMixedWav || opts.audio;
+      if (!effectiveAudio) {
+        throw new Error('--stage audio requires episode.sfx[] cues or --audio <wavPath>');
+      }
+      const remuxArgs = [
+        '-y',
+        '-i',
+        inVideo,
+        '-i',
+        effectiveAudio,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '48000',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        tmpMp4,
+      ];
+      const remuxRes = await runCommandCapture(paths.ffmpeg, remuxArgs);
+      if (remuxRes.code !== 0) {
+        throw new Error(`ffmpeg audio remux failed (${remuxRes.code}): ${remuxRes.stderr.slice(-1200)}`);
+      }
+      if (await isFile(outMp4)) {
+        await rm(outMp4, { force: true });
+      }
+      await rename(tmpMp4, outMp4);
+    } finally {
+      if (tempMixedWav) await rm(tempMixedWav, { force: true }).catch(() => {});
+      await rm(tmpMp4, { force: true }).catch(() => {});
+    }
+
+    const { srtPath, boardPath } = await runPostMuxSteps({ opts, outMp4 });
+    console.log(
+      JSON.stringify({
+        status: 'OK',
+        stage: 'audio',
+        mp4: outMp4,
+        board: boardPath,
+        srt: srtPath,
+        duration: probedDuration,
+        videoCopied: true,
+      })
+    );
+    return;
+  }
+
+  const useShotCache = Boolean(opts.cache && opts.mode === 'film' && !opts.shots && shots.length > 0);
+  let cacheSummary = null;
+
   if (opts.stage === 'all' || opts.stage === 'frames') {
+    const cachePlan = useShotCache
+      ? await computeShotCachePlan({ episode, projectDir, width, height, fps, mode: opts.mode, duration, cacheDir, framesDir })
+      : null;
+
+    if (opts.stage === 'frames' && cachePlan && cachePlan.misses === 0 && opts.skipLint) {
+      await mkdir(framesDir, { recursive: true });
+      await writeFile(
+        resolve(framesDir, 'cache_plan.json'),
+        JSON.stringify(
+          {
+            episodeId,
+            duration,
+            fps,
+            width,
+            height,
+            totalFrames,
+            lintStatus,
+            cacheDir: cachePlan.cacheDir,
+            shots: cachePlan.shots,
+          },
+          null,
+          2
+        ) + '\n',
+        'utf8'
+      );
+      console.log(
+        JSON.stringify({
+          status: 'FRAMES_OK',
+          framesDir,
+          frames: totalFrames,
+          fps,
+          width,
+          height,
+          duration,
+          ...(opts.draft ? { draft: true } : {}),
+          lintStatus,
+          cache: {
+            hits: cachePlan.hits,
+            misses: cachePlan.misses,
+            total: cachePlan.total,
+            shots: cachePlan.shots.map((s) => ({ id: s.id, hash: s.hash, hit: s.hit })),
+          },
+        })
+      );
+      return;
+    }
+
     const relEpisodeUrl = relative(WORKSPACE_ROOT, episodeFile).split(sep).join('/');
     let server = null;
     let browser = null;
@@ -538,36 +1021,151 @@ async function main() {
         lintStatus = lintReport.status;
       }
 
-      const playwright = await loadPlaywright(paths.playwright_node_modules);
-      browser = await playwright.chromium.launch({
-        executablePath: paths.edge,
-        headless: true,
-        args: [
-          '--use-gl=angle',
-          '--use-angle=swiftshader',
-          '--enable-webgl',
-          '--ignore-gpu-blocklist',
-          '--enable-unsafe-swiftshader',
-          '--mute-audio',
-          '--disable-background-timer-throttling',
-        ],
-      });
-
-      const page = await browser.newPage({
-        viewport: { width, height },
-        deviceScaleFactor: 1,
-      });
+      const needsBrowser = !cachePlan || cachePlan.misses > 0;
+      let page = null;
+      let canvas = null;
       const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err?.message ?? String(err)));
-      page.on('console', (msg) => {
-        if (msg.type() === 'error') pageErrors.push(msg.text());
-      });
 
-      await page.goto(playerUrl, { waitUntil: 'load', timeout: 30000 });
-      await page.waitForFunction(() => typeof window.__renderAt === 'function', null, { timeout: 18000 });
-      const canvas = page.locator('#frame');
+      if (needsBrowser) {
+        const playwright = await loadPlaywright(paths.playwright_node_modules);
+        browser = await playwright.chromium.launch({
+          executablePath: paths.edge,
+          headless: true,
+          args: [
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
+            '--enable-webgl',
+            '--ignore-gpu-blocklist',
+            '--enable-unsafe-swiftshader',
+            '--mute-audio',
+            '--disable-background-timer-throttling',
+          ],
+        });
 
-      if (opts.stage === 'frames') {
+        page = await browser.newPage({
+          viewport: { width, height },
+          deviceScaleFactor: 1,
+        });
+        page.on('pageerror', (err) => pageErrors.push(err?.message ?? String(err)));
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') pageErrors.push(msg.text());
+        });
+
+        await page.goto(playerUrl, { waitUntil: 'load', timeout: 30000 });
+        await page.waitForFunction(() => typeof window.__renderAt === 'function', null, { timeout: 18000 });
+        canvas = page.locator('#frame');
+      }
+
+      if (cachePlan) {
+        totalFrames = cachePlan.shots.reduce((sum, s) => sum + s.frameCount, 0);
+        if (opts.stage === 'frames') {
+          await mkdir(framesDir, { recursive: true });
+          for (const s of cachePlan.shots) {
+            if (s.hit) continue;
+            await mkdir(s.framesDir, { recursive: true });
+            for (let k = 0; k < s.frameCount; k += 1) {
+              await page.evaluate((timeSec) => window.__renderAt(timeSec), (s.startFrame + k) / fps);
+              const jpegBuf = await canvas.screenshot({ type: 'jpeg', quality: 92 });
+              await writeFile(resolve(s.framesDir, `f_${String(k).padStart(5, '0')}.jpg`), jpegBuf);
+            }
+          }
+          if (pageErrors.length > 0) {
+            throw new Error(`Browser errors during render: ${pageErrors.join(' | ')}`);
+          }
+          await writeFile(
+            resolve(framesDir, 'cache_plan.json'),
+            JSON.stringify(
+              {
+                episodeId,
+                duration,
+                fps,
+                width,
+                height,
+                totalFrames,
+                lintStatus,
+                cacheDir: cachePlan.cacheDir,
+                shots: cachePlan.shots,
+              },
+              null,
+              2
+            ) + '\n',
+            'utf8'
+          );
+          console.log(
+            JSON.stringify({
+              status: 'FRAMES_OK',
+              framesDir,
+              frames: totalFrames,
+              fps,
+              width,
+              height,
+              duration,
+              ...(opts.draft ? { draft: true } : {}),
+              lintStatus,
+              cache: {
+                hits: cachePlan.hits,
+                misses: cachePlan.misses,
+                total: cachePlan.total,
+                shots: cachePlan.shots.map((s) => ({ id: s.id, hash: s.hash, hit: s.hit })),
+              },
+            })
+          );
+          return;
+        }
+
+        // opts.stage === 'all' with --cache
+        await mkdir(cachePlan.cacheDir, { recursive: true });
+        for (const s of cachePlan.shots) {
+          if (s.hit) continue;
+          const tmpShotMp4 = resolve(cachePlan.cacheDir, `_tmp_${s.safeId}_${s.hash}.mp4`);
+          try {
+            const ffArgs = buildShotCacheFfmpegArgs({ pipeMode: true, fps, outMp4: tmpShotMp4 });
+            const ff = spawn(paths.ffmpeg, ffArgs, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+            let ffStderr = '';
+            ff.stderr.on('data', (chunk) => {
+              ffStderr += chunk.toString();
+            });
+            const ffDone = new Promise((resolvePromise, reject) => {
+              ff.on('error', reject);
+              ff.on('close', (code) => {
+                if (code === 0) resolvePromise();
+                else reject(new Error(`ffmpeg shot cache (${s.id}) exited ${code}: ${ffStderr.slice(-1200)}`));
+              });
+            });
+            for (let k = 0; k < s.frameCount; k += 1) {
+              await page.evaluate((timeSec) => window.__renderAt(timeSec), (s.startFrame + k) / fps);
+              const jpegBuf = await canvas.screenshot({ type: 'jpeg', quality: 92 });
+              await writeChunkWithBackpressure(ff.stdin, jpegBuf);
+            }
+            ff.stdin.end();
+            await ffDone;
+            await rename(tmpShotMp4, s.cacheMp4);
+          } finally {
+            await rm(tmpShotMp4, { force: true }).catch(() => {});
+          }
+        }
+        if (pageErrors.length > 0) {
+          throw new Error(`Browser errors during render: ${pageErrors.join(' | ')}`);
+        }
+
+        await concatCachedShotsAndMux({
+          paths,
+          episode,
+          episodeId,
+          projectDir,
+          opts,
+          duration,
+          planShots: cachePlan.shots,
+          framesDir,
+          outMp4,
+        });
+        cacheSummary = {
+          hits: cachePlan.hits,
+          misses: cachePlan.misses,
+          total: cachePlan.total,
+          shots: cachePlan.shots.map((s) => ({ id: s.id, hash: s.hash, hit: s.hit })),
+        };
+      } else if (opts.stage === 'frames') {
         await mkdir(framesDir, { recursive: true });
         for (let i = 0; i < totalFrames; i += 1) {
           await page.evaluate((timeSec) => window.__renderAt(timeSec), rangeStart + i / fps);
@@ -597,9 +1195,138 @@ async function main() {
           })
         );
         return;
+      } else {
+        // opts.stage === 'all' (no cache, direct pipe to FFmpeg)
+        await mkdir(dirname(outMp4), { recursive: true });
+        let tempMixedWav = null;
+        try {
+          const mixRes = await mixEpisodeAudio({
+            ffmpegPath: paths.ffmpeg,
+            episode,
+            episodeId,
+            projectDir,
+            rangeStart,
+            duration,
+            narrationAudio: opts.audio,
+            outDir: dirname(outMp4),
+          });
+          tempMixedWav = mixRes.mixedWav;
+          const effectiveAudio = tempMixedWav || opts.audio;
+
+          const ffArgs = buildFfmpegArgs({
+            pipeMode: true,
+            fps,
+            audio: effectiveAudio,
+            audioOffset: tempMixedWav ? 0 : rangeStart,
+            audioDuration: duration,
+            outMp4,
+          });
+          const ff = spawn(paths.ffmpeg, ffArgs, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+          let ffStderr = '';
+          ff.stderr.on('data', (chunk) => {
+            ffStderr += chunk.toString();
+          });
+          const ffDone = new Promise((resolvePromise, reject) => {
+            ff.on('error', reject);
+            ff.on('close', (code) => {
+              if (code === 0) resolvePromise();
+              else reject(new Error(`ffmpeg exited ${code}: ${ffStderr.slice(-1200)}`));
+            });
+          });
+
+          for (let i = 0; i < totalFrames; i += 1) {
+            await page.evaluate((timeSec) => window.__renderAt(timeSec), rangeStart + i / fps);
+            const jpegBuf = await canvas.screenshot({ type: 'jpeg', quality: 92 });
+            await writeChunkWithBackpressure(ff.stdin, jpegBuf);
+          }
+          ff.stdin.end();
+          await ffDone;
+        } finally {
+          if (tempMixedWav) await rm(tempMixedWav, { force: true }).catch(() => {});
+        }
+
+        if (pageErrors.length > 0) {
+          throw new Error(`Browser errors during render: ${pageErrors.join(' | ')}`);
+        }
+      }
+    } finally {
+      await browser?.close().catch(() => {});
+      if (server) {
+        server.closeAllConnections?.();
+        server.close();
+      }
+    }
+  } else {
+    // opts.stage === 'encode'
+    const cachePlanPath = resolve(framesDir, 'cache_plan.json');
+    if (opts.cache && (await isFile(cachePlanPath))) {
+      const savedPlan = JSON.parse(await readFile(cachePlanPath, 'utf8'));
+      fps = Number(savedPlan.fps) || fps;
+      width = Number(savedPlan.width) || width;
+      height = Number(savedPlan.height) || height;
+      duration = Number(savedPlan.duration) || duration;
+      totalFrames = Number(savedPlan.totalFrames) || totalFrames;
+      lintStatus = savedPlan.lintStatus ?? lintStatus;
+      const effectiveCacheDir = opts.cacheDir ?? savedPlan.cacheDir ?? cacheDir;
+      await mkdir(effectiveCacheDir, { recursive: true });
+
+      const planShots = (Array.isArray(savedPlan.shots) ? savedPlan.shots : []).map((s) => ({
+        ...s,
+        cacheMp4: resolve(effectiveCacheDir, `${s.safeId}_${s.hash}.mp4`),
+      }));
+
+      for (const s of planShots) {
+        const alreadyCached = s.hit && (await isFile(s.cacheMp4));
+        if (alreadyCached) continue;
+        const tmpShotMp4 = resolve(effectiveCacheDir, `_tmp_${s.safeId}_${s.hash}.mp4`);
+        try {
+          const ffArgs = buildShotCacheFfmpegArgs({
+            pipeMode: false,
+            fps,
+            framesPattern: resolve(s.framesDir, 'f_%05d.jpg'),
+            outMp4: tmpShotMp4,
+          });
+          const ffRes = await runCommandCapture(paths.ffmpeg, ffArgs);
+          if (ffRes.code !== 0) {
+            throw new Error(`ffmpeg shot encode (${s.id}) exited ${ffRes.code}: ${ffRes.stderr.slice(-1200)}`);
+          }
+          await rename(tmpShotMp4, s.cacheMp4);
+        } finally {
+          await rm(tmpShotMp4, { force: true }).catch(() => {});
+        }
       }
 
-      // opts.stage === 'all' (direct pipe to FFmpeg)
+      await concatCachedShotsAndMux({
+        paths,
+        episode,
+        episodeId,
+        projectDir,
+        opts,
+        duration,
+        planShots,
+        framesDir,
+        outMp4,
+      });
+
+      const hits = planShots.filter((s) => s.hit).length;
+      cacheSummary = {
+        hits,
+        misses: planShots.length - hits,
+        total: planShots.length,
+        shots: planShots.map((s) => ({ id: s.id, hash: s.hash, hit: s.hit })),
+      };
+    } else {
+      const metaPath = resolve(framesDir, 'meta.json');
+      if (await isFile(metaPath)) {
+        const meta = JSON.parse(await readFile(metaPath, 'utf8'));
+        fps = Number(meta.fps) || fps;
+        width = Number(meta.width) || width;
+        height = Number(meta.height) || height;
+        rangeStart = Number(meta.rangeStart) || rangeStart;
+        duration = Number(meta.duration) || duration;
+        totalFrames = Number(meta.frames) || totalFrames;
+        lintStatus = meta.lintStatus ?? lintStatus;
+      }
       await mkdir(dirname(outMp4), { recursive: true });
       let tempMixedWav = null;
       try {
@@ -617,139 +1344,25 @@ async function main() {
         const effectiveAudio = tempMixedWav || opts.audio;
 
         const ffArgs = buildFfmpegArgs({
-          pipeMode: true,
+          pipeMode: false,
           fps,
+          framesPattern: resolve(framesDir, 'f_%05d.jpg'),
           audio: effectiveAudio,
           audioOffset: tempMixedWav ? 0 : rangeStart,
           audioDuration: duration,
           outMp4,
         });
-        const ff = spawn(paths.ffmpeg, ffArgs, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
-        let ffStderr = '';
-        ff.stderr.on('data', (chunk) => {
-          ffStderr += chunk.toString();
-        });
-        const ffDone = new Promise((resolvePromise, reject) => {
-          ff.on('error', reject);
-          ff.on('close', (code) => {
-            if (code === 0) resolvePromise();
-            else reject(new Error(`ffmpeg exited ${code}: ${ffStderr.slice(-1200)}`));
-          });
-        });
-
-        for (let i = 0; i < totalFrames; i += 1) {
-          await page.evaluate((timeSec) => window.__renderAt(timeSec), rangeStart + i / fps);
-          const jpegBuf = await canvas.screenshot({ type: 'jpeg', quality: 92 });
-          await writeChunkWithBackpressure(ff.stdin, jpegBuf);
+        const ffRes = await runCommandCapture(paths.ffmpeg, ffArgs);
+        if (ffRes.code !== 0) {
+          throw new Error(`ffmpeg exited ${ffRes.code}: ${ffRes.stderr.slice(-1200)}`);
         }
-        ff.stdin.end();
-        await ffDone;
       } finally {
         if (tempMixedWav) await rm(tempMixedWav, { force: true }).catch(() => {});
       }
-
-      if (pageErrors.length > 0) {
-        throw new Error(`Browser errors during render: ${pageErrors.join(' | ')}`);
-      }
-    } finally {
-      await browser?.close().catch(() => {});
-      if (server) {
-        server.closeAllConnections?.();
-        server.close();
-      }
-    }
-  } else {
-    // opts.stage === 'encode'
-    const metaPath = resolve(framesDir, 'meta.json');
-    if (await isFile(metaPath)) {
-      const meta = JSON.parse(await readFile(metaPath, 'utf8'));
-      fps = Number(meta.fps) || fps;
-      width = Number(meta.width) || width;
-      height = Number(meta.height) || height;
-      rangeStart = Number(meta.rangeStart) || rangeStart;
-      duration = Number(meta.duration) || duration;
-      totalFrames = Number(meta.frames) || totalFrames;
-      lintStatus = meta.lintStatus ?? lintStatus;
-    }
-    await mkdir(dirname(outMp4), { recursive: true });
-    let tempMixedWav = null;
-    try {
-      const mixRes = await mixEpisodeAudio({
-        ffmpegPath: paths.ffmpeg,
-        episode,
-        episodeId,
-        projectDir,
-        rangeStart,
-        duration,
-        narrationAudio: opts.audio,
-        outDir: dirname(outMp4),
-      });
-      tempMixedWav = mixRes.mixedWav;
-      const effectiveAudio = tempMixedWav || opts.audio;
-
-      const ffArgs = buildFfmpegArgs({
-        pipeMode: false,
-        fps,
-        framesPattern: resolve(framesDir, 'f_%05d.jpg'),
-        audio: effectiveAudio,
-        audioOffset: tempMixedWav ? 0 : rangeStart,
-        audioDuration: duration,
-        outMp4,
-      });
-      const ffRes = await runCommandCapture(paths.ffmpeg, ffArgs);
-      if (ffRes.code !== 0) {
-        throw new Error(`ffmpeg exited ${ffRes.code}: ${ffRes.stderr.slice(-1200)}`);
-      }
-    } finally {
-      if (tempMixedWav) await rm(tempMixedWav, { force: true }).catch(() => {});
     }
   }
 
-  // Optional SRT generation (runs in 'all' or 'encode')
-  let srtPath = null;
-  if (opts.audio && opts.sourceText) {
-    const outSrt = outMp4.replace(/\.mp4$/i, '.srt');
-    const outReport = resolve(dirname(outMp4), `${basename(outMp4, extname(outMp4))}_srt_report.json`);
-    const srtRes = await runCommandCapture('python', [
-      VOICE_TO_SRT_SCRIPT,
-      '--audio',
-      opts.audio,
-      '--source-text-file',
-      opts.sourceText,
-      '--language',
-      opts.lang || 'zh',
-      '--output-srt',
-      outSrt,
-      '--report-json',
-      outReport,
-      '--overwrite',
-    ]);
-    if (srtRes.code !== 0) {
-      throw new Error(`voice_to_srt.py failed: ${srtRes.stderr || srtRes.stdout}`);
-    }
-    srtPath = outSrt;
-  }
-
-  // Optional 3x3 preview board (opt-in via --board; disabled by default)
-  let boardPath = null;
-  if (opts.board) {
-    const prevRes = await runCommandCapture('python', [
-      MEDIA_PREVIEW_SCRIPT,
-      '--out-dir',
-      dirname(outMp4),
-      'video',
-      outMp4,
-      '--frames',
-      '9',
-      '--cols',
-      '3',
-    ]);
-    if (prevRes.code !== 0) {
-      throw new Error(`media_preview.py failed: ${prevRes.stderr || prevRes.stdout}`);
-    }
-    const match = prevRes.stdout.match(/preview=([^\s]+)/);
-    boardPath = match ? resolve(match[1]) : null;
-  }
+  const { srtPath, boardPath } = await runPostMuxSteps({ opts, outMp4 });
 
   let framesCleaned = false;
   if (opts.stage === 'encode' && !opts.keepFrames) {
@@ -775,6 +1388,7 @@ async function main() {
       height,
       frames: totalFrames,
       lintStatus,
+      ...(cacheSummary ? { cache: cacheSummary } : {}),
       ...(opts.stage === 'encode' && !opts.keepFrames ? { framesCleaned } : {}),
     })
   );

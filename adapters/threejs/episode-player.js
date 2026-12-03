@@ -7,7 +7,10 @@ import {
 } from './frame-shell.js';
 import { createActorRig } from './actor-rig.js';
 import { repeatInstanced } from './scene-primitives.js';
+import { normalizeEpisodeTimeline } from './timeline-normalize.js';
 import { buildOrbitKit, buildTownKit } from './world-kits/index.js';
+
+export { normalizeEpisodeTimeline };
 
 const WORLD_BUILDERS = {
   town: buildTownKit,
@@ -651,7 +654,8 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
   if (!epRes.ok) {
     throw new Error(`Failed to load episode (${epRes.status}): ${resolvedEpisodeUrl}`);
   }
-  const episode = await epRes.json();
+  const rawEpisode = await epRes.json();
+  const episode = normalizeEpisodeTimeline(rawEpisode);
 
   // Optional preset style pack (e.g. "watercolor_hd2d" -> /style-library/watercolor_hd2d.json)
   let styleObj = {};
@@ -681,11 +685,13 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
   const walkthroughMode = params.get('mode') === 'walkthrough';
   const walkthroughWorld = params.get('world') || null;
 
-  return bootThreeApp({
+  const app = await bootThreeApp({
     tokensUrl: tokensUrlArg,
     timelineUrl: resolvedEpisodeUrl,
     canvas,
     buildScene: async ({ THREE: _T, renderer, scene, camera, tokens, timeline, width, height }) => {
+      timeline.duration = episode.duration;
+      timeline.shots = episode.shots;
       const baseTokens = deepMerge(styleObj.tokens ?? {}, tokens);
       const mergedTokens = deepMerge(deepMerge(baseTokens, inlineTokens), episode.tokensOverride);
       Object.assign(tokens, mergedTokens);
@@ -1052,6 +1058,13 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
             : { actionLocalT: localT, actionGlobalT: qt, isHitStop: false };
 
           applyShotCamera(shot, u);
+          if (typeof window !== 'undefined' && window.__codeVideo) {
+            window.__codeVideo.camTarget = [
+              Number(camTarget.x.toFixed(3)),
+              Number(camTarget.y.toFixed(3)),
+              Number(camTarget.z.toFixed(3)),
+            ];
+          }
 
           // Update actors (scoped to active world when `spec.world` is set)
           for (const spec of actorSpecs) {
@@ -1111,6 +1124,13 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
 
           if (customRan && shot && (shot.follow || shot.screenAnchor)) {
             applyShotCamera(shot, u);
+          if (typeof window !== 'undefined' && window.__codeVideo) {
+            window.__codeVideo.camTarget = [
+              Number(camTarget.x.toFixed(3)),
+              Number(camTarget.y.toFixed(3)),
+              Number(camTarget.z.toFixed(3)),
+            ];
+          }
           }
 
           // Update declarative 3D callouts
@@ -1154,4 +1174,8 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
       };
     },
   });
+  if (typeof window !== 'undefined' && window.__codeVideo) {
+    window.__codeVideo.episode = episode;
+  }
+  return app;
 }

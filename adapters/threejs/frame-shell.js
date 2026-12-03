@@ -13,7 +13,7 @@ export {
   createProceduralEnv,
 } from './scene-primitives.js';
 export { buildTownKit, buildOrbitKit } from './world-kits/index.js';
-export { bootEpisode, aimAtScreenPoint, evaluateShotTime } from './episode-player.js';
+export { bootEpisode, aimAtScreenPoint, evaluateShotTime, normalizeEpisodeTimeline } from './episode-player.js';
 
 const TONE_MAP = {
   none: THREE.NoToneMapping,

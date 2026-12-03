@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>CodeVideo Preview Studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1318;
+      --panel: #161b22;
+      --panel-2: #1d242e;
+      --border: #2a3340;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --warn: #f59e0b;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 320px;
+      width: 100%;
+      height: 100%;
+    }
+    .stage {
+      position: relative;
+      display: grid;
+      grid-template-rows: 42px minmax(0, 1fr);
+      background: #090c10;
+      min-width: 0;
+      min-height: 0;
+    }
+    .hud {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
+    }
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .pill.live::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ok);
+    }
+    .canvas-wrap {
+      display: grid;
+      place-items: center;
+      padding: 12px;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+    }
+    #frame {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      border-radius: 6px;
+      box-shadow: 0 10px 36px rgba(0, 0, 0, 0.55);
+      background: #000;
+    }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 12px;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      overflow-y: auto;
+    }
+    .card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    button, select {
+      appearance: none;
+      background: #252e3a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 9px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover { border-color: #4b5a6e; background: #2c3645; }
+    button.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #93c5fd;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .shots-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 210px;
+      overflow-y: auto;
+    }
+    .shot-btn {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      text-align: left;
+      padding: 6px 8px;
+      font-size: 12px;
+    }
+    .shot-btn small {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .cam-readout {
+      margin: 0;
+      padding: 8px;
+      border-radius: 6px;
+      background: #0d1117;
+      border: 1px solid var(--border);
+      font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #c9d1d9;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .toast {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      padding: 7px 12px;
+      background: rgba(22, 27, 34, 0.94);
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      color: #e6edf3;
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/_ext_three/build/three.module.js",
+        "three/addons/": "/_ext_three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="layout">
+    <main class="stage">
+      <header class="hud">
+        <div class="hud-group">
+          <span class="pill" id="hudShot">Shot: -</span>
+          <span class="pill" id="hudTime">0.00s / 0.00s</span>
+          <span class="pill" id="hudFrame">Frame 0</span>
+        </div>
+        <div class="hud-group">
+          <span class="pill" id="hudCamMode">Episode Cam</span>
+          <span class="pill live" id="hudLive">Live Reload</span>
+        </div>
+      </header>
+      <div class="canvas-wrap">
+        <canvas id="frame"></canvas>
+      </div>
+    </main>
+
+    <aside class="sidebar">
+      <section class="card">
+        <div class="card-title">
+          <span>Playback</span>
+          <span class="hint">Space / &larr; &rarr;</span>
+        </div>
+        <input id="scrubber" type="range" min="0" max="4" step="0.01" value="0">
+        <div class="row">
+          <button id="btnPlay" class="primary" style="flex:1">Play</button>
+          <button id="btnPrevF">-1f</button>
+          <button id="btnNextF">+1f</button>
+          <select id="selSpeed" title="Playback speed">
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Shots</span>
+          <button id="btnLockShot" type="button">Lock Shot</button>
+        </div>
+        <div id="shotsList" class="shots-list"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>A-B Loop</span>
+          <span id="abLabel" class="hint">Off</span>
+        </div>
+        <div class="row">
+          <button id="btnSetA">Set A</button>
+          <button id="btnSetB">Set B</button>
+          <button id="btnClearAB">Clear</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Camera &amp; Framing</span>
+          <button id="btnToggleCam" type="button">Free Orbit</button>
+        </div>
+        <pre id="camReadout" class="cam-readout">camStart: [0, 0, 0]</pre>
+        <div class="row">
+          <button id="btnCopyCam" style="flex:1">Copy Camera JSON</button>
+        </div>
+        <div class="hint">In Free Orbit: drag to orbit, right-drag to pan, scroll to zoom.</div>
+      </section>
+    </aside>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { bootEpisode } from './episode-player.js';
+
+    const params = new URLSearchParams(location.search);
+    const episodeUrl = params.get('episode');
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+    }
+
+    if (!episodeUrl) {
+      document.getElementById('hudShot').textContent = 'Missing ?episode=<path>';
+      throw new Error('Preview Studio requires ?episode=<path>');
+    }
+
+    const STORAGE_KEY = `codevideo_preview:${episodeUrl}`;
+    let savedState = null;
+    try {
+      const rawSaved = sessionStorage.getItem(STORAGE_KEY);
+      if (rawSaved) savedState = JSON.parse(rawSaved);
+    } catch {
+      savedState = null;
+    }
+
+    await bootEpisode({
+      episodeUrl,
+      customUrl: params.get('custom') || undefined,
+    });
+
+    const cv = window.__codeVideo;
+    const episode = cv.episode ?? cv.timeline ?? {};
+    const shots = Array.isArray(episode.shots) ? episode.shots : [];
+    const duration = Math.max(0.01, Number(episode.duration ?? cv.timeline?.duration ?? 4));
+    const fps = Math.max(1, Math.round(Number(episode.fps ?? 30)));
+
+    const controls = new OrbitControls(cv.camera, cv.canvas);
+    controls.enableDamping = false;
+    controls.enabled = false;
+
+    const state = {
+      t: Math.max(0, Math.min(duration, Number(savedState?.t ?? 0) || 0)),
+      playing: Boolean(savedState?.playing),
+      speed: Number(savedState?.speed ?? 1) || 1,
+      lockShot: Boolean(savedState?.lockShot),
+      lockedShotId: savedState?.lockedShotId ?? null,
+      loopA: savedState?.loopA ?? null,
+      loopB: savedState?.loopB ?? null,
+      freeCam: Boolean(savedState?.freeCam),
+    };
+
+    const hudShot = document.getElementById('hudShot');
+    const hudTime = document.getElementById('hudTime');
+    const hudFrame = document.getElementById('hudFrame');
+    const hudCamMode = document.getElementById('hudCamMode');
+    const hudLive = document.getElementById('hudLive');
+    const scrubber = document.getElementById('scrubber');
+    const btnPlay = document.getElementById('btnPlay');
+    const btnPrevF = document.getElementById('btnPrevF');
+    const btnNextF = document.getElementById('btnNextF');
+    const selSpeed = document.getElementById('selSpeed');
+    const btnLockShot = document.getElementById('btnLockShot');
+    const shotsList = document.getElementById('shotsList');
+    const abLabel = document.getElementById('abLabel');
+    const btnSetA = document.getElementById('btnSetA');
+    const btnSetB = document.getElementById('btnSetB');
+    const btnClearAB = document.getElementById('btnClearAB');
+    const btnToggleCam = document.getElementById('btnToggleCam');
+    const camReadout = document.getElementById('camReadout');
+    const btnCopyCam = document.getElementById('btnCopyCam');
+
+    scrubber.max = String(duration);
+    scrubber.step = String(Number((1 / fps).toFixed(4)));
+    selSpeed.value = String(state.speed);
+
+    const shotButtons = new Map();
+    for (const s of shots) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'shot-btn';
+      btn.dataset.shotId = s.id;
+      const spanName = document.createElement('span');
+      spanName.textContent = s.id || 'shot';
+      const spanTime = document.createElement('small');
+      const sDur = Number(s.duration ?? (s.end - s.start)).toFixed(2);
+      spanTime.textContent = `${Number(s.start).toFixed(2)}s · ${sDur}s`;
+      btn.append(spanName, spanTime);
+      btn.addEventListener('click', () => {
+        state.lockedShotId = s.id;
+        renderAtTime(Number(s.start) || 0);
+      });
+      shotsList.appendChild(btn);
+      shotButtons.set(s.id, btn);
+    }
+
+    function currentShotAt(t) {
+      return shots.find((s) => t < Number(s.end ?? 0)) ?? shots[shots.length - 1] ?? null;
+    }
+
+    function roundVec(v) {
+      return [Number(v.x.toFixed(3)), Number(v.y.toFixed(3)), Number(v.z.toFixed(3))];
+    }
+
+    function updateCamReadout() {
+      const pos = roundVec(cv.camera.position);
+      const tgt = state.freeCam
+        ? roundVec(controls.target)
+        : (Array.isArray(cv.camTarget) ? cv.camTarget : [0, 1, 0]);
+      const fov = cv.camera.isPerspectiveCamera ? Number(cv.camera.fov.toFixed(2)) : undefined;
+      const snippet = {
+        camStart: pos,
+        targetStart: tgt,
+        ...(fov !== undefined ? { fov } : {}),
+      };
+      camReadout.textContent = JSON.stringify(snippet, null, 2);
+      return snippet;
+    }
+
+    function syncUI(activeShot) {
+      scrubber.value = String(state.t);
+      hudShot.textContent = `Shot: ${activeShot?.id ?? '-'}`;
+      hudTime.textContent = `${state.t.toFixed(2)}s / ${duration.toFixed(2)}s`;
+      hudFrame.textContent = `Frame ${Math.round(state.t * fps)}`;
+      btnPlay.textContent = state.playing ? 'Pause' : 'Play';
+      btnLockShot.classList.toggle('active', state.lockShot);
+      btnToggleCam.classList.toggle('active', state.freeCam);
+      hudCamMode.textContent = state.freeCam ? 'Free Orbit' : 'Episode Cam';
+
+      for (const [id, btn] of shotButtons.entries()) {
+        btn.classList.toggle('active', activeShot?.id === id);
+      }
+
+      if (state.loopA !== null && state.loopB !== null) {
+        abLabel.textContent = `${state.loopA.toFixed(2)}s - ${state.loopB.toFixed(2)}s`;
+      } else if (state.loopA !== null) {
+        abLabel.textContent = `A: ${state.loopA.toFixed(2)}s`;
+      } else if (state.loopB !== null) {
+        abLabel.textContent = `B: ${state.loopB.toFixed(2)}s`;
+      } else {
+        abLabel.textContent = 'Off';
+      }
+      updateCamReadout();
+    }
+
+    function renderAtTime(t) {
+      state.t = Math.max(0, Math.min(duration, Number(t) || 0));
+      let activeShot = currentShotAt(state.t);
+      if (state.freeCam) {
+        const savedPos = cv.camera.position.clone();
+        const savedQuat = cv.camera.quaternion.clone();
+        const savedFov = cv.camera.fov;
+        const savedTarget = controls.target.clone();
+        window.__renderAt(state.t);
+        cv.camera.position.copy(savedPos);
+        cv.camera.quaternion.copy(savedQuat);
+        if (cv.camera.isPerspectiveCamera) cv.camera.fov = savedFov;
+        if (cv.camera.view?.enabled) cv.camera.clearViewOffset();
+        cv.camera.updateProjectionMatrix();
+        controls.target.copy(savedTarget);
+        controls.update();
+        cv.threeRenderer.render(cv.scene, cv.camera);
+      } else {
+        window.__renderAt(state.t);
+      }
+      activeShot = currentShotAt(state.t);
+      if (state.lockShot && !state.lockedShotId && activeShot) {
+        state.lockedShotId = activeShot.id;
+      }
+      syncUI(activeShot);
+    }
+
+    function setFreeCam(enabled, restoreOrbit = null) {
+      state.freeCam = Boolean(enabled);
+      controls.enabled = state.freeCam;
+      if (state.freeCam) {
+        if (restoreOrbit?.pos && restoreOrbit?.target) {
+          cv.camera.position.set(...restoreOrbit.pos);
+          controls.target.set(...restoreOrbit.target);
+        } else {
+          const tArr = Array.isArray(cv.camTarget) ? cv.camTarget : [0, 1, 0];
+          controls.target.set(Number(tArr[0]) || 0, Number(tArr[1]) || 0, Number(tArr[2]) || 0);
+        }
+        if (cv.camera.view?.enabled) cv.camera.clearViewOffset();
+        cv.camera.updateProjectionMatrix();
+        controls.update();
+        cv.threeRenderer.render(cv.scene, cv.camera);
+        syncUI(currentShotAt(state.t));
+      } else {
+        renderAtTime(state.t);
+      }
+    }
+
+    controls.addEventListener('change', () => {
+      if (!state.freeCam) return;
+      cv.threeRenderer.render(cv.scene, cv.camera);
+      updateCamReadout();
+    });
+
+    btnPlay.addEventListener('click', () => {
+      state.playing = !state.playing;
+      syncUI(currentShotAt(state.t));
+    });
+
+    btnPrevF.addEventListener('click', () => {
+      state.playing = false;
+      renderAtTime(state.t - 1 / fps);
+    });
+
+    btnNextF.addEventListener('click', () => {
+      state.playing = false;
+      renderAtTime(state.t + 1 / fps);
+    });
+
+    selSpeed.addEventListener('change', () => {
+      state.speed = Number(selSpeed.value) || 1;
+    });
+
+    scrubber.addEventListener('input', () => {
+      state.playing = false;
+      renderAtTime(Number(scrubber.value));
+    });
+
+    btnLockShot.addEventListener('click', () => {
+      state.lockShot = !state.lockShot;
+      const active = currentShotAt(state.t);
+      state.lockedShotId = state.lockShot ? (active?.id ?? null) : null;
+      syncUI(active);
+    });
+
+    btnSetA.addEventListener('click', () => {
+      state.loopA = Number(state.t.toFixed(3));
+      if (state.loopB !== null && state.loopB <= state.loopA) state.loopB = null;
+      syncUI(currentShotAt(state.t));
+    });
+
+    btnSetB.addEventListener('click', () => {
+      state.loopB = Number(state.t.toFixed(3));
+      if (state.loopA !== null && state.loopB <= state.loopA) state.loopA = null;
+      syncUI(currentShotAt(state.t));
+    });
+
+    btnClearAB.addEventListener('click', () => {
+      state.loopA = null;
+      state.loopB = null;
+      syncUI(currentShotAt(state.t));
+    });
+
+    btnToggleCam.addEventListener('click', () => {
+      setFreeCam(!state.freeCam);
+    });
+
+    btnCopyCam.addEventListener('click', async () => {
+      const payload = JSON.stringify(updateCamReadout(), null, 2);
+      try {
+        await navigator.clipboard.writeText(payload);
+        showToast('Copied camera JSON');
+      } catch {
+        showToast('Copy failed (check clipboard permission)');
+      }
+    });
+
+    window.addEventListener('keydown', (ev) => {
+      if (ev.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(ev.target.tagName)) return;
+      if (ev.code === 'Space') {
+        ev.preventDefault();
+        state.playing = !state.playing;
+        syncUI(currentShotAt(state.t));
+      } else if (ev.code === 'ArrowLeft') {
+        ev.preventDefault();
+        state.playing = false;
+        renderAtTime(state.t - 1 / fps);
+      } else if (ev.code === 'ArrowRight') {
+        ev.preventDefault();
+        state.playing = false;
+        renderAtTime(state.t + 1 / fps);
+      }
+    });
+
+    let lastTick = performance.now();
+    function tick(now) {
+      const dt = Math.min(0.1, (now - lastTick) / 1000);
+      lastTick = now;
+      if (state.playing) {
+        let nextT = state.t + dt * state.speed;
+        let minBound = 0;
+        let maxBound = duration;
+
+        if (state.loopA !== null && state.loopB !== null && state.loopB > state.loopA) {
+          minBound = state.loopA;
+          maxBound = state.loopB;
+        } else if (state.lockShot) {
+          const locked = shots.find((s) => s.id === state.lockedShotId) ?? currentShotAt(state.t);
+          if (locked) {
+            minBound = Number(locked.start) || 0;
+            maxBound = Math.max(minBound + 0.05, Number(locked.end) || duration);
+          }
+        }
+
+        if (nextT >= maxBound || nextT < minBound) {
+          nextT = minBound;
+        }
+        renderAtTime(nextT);
+      }
+      requestAnimationFrame(tick);
+    }
+
+    renderAtTime(state.t);
+    if (savedState?.freeCam) {
+      setFreeCam(true, savedState.orbit);
+    }
+    requestAnimationFrame(tick);
+
+    const es = new EventSource('/__events');
+    es.addEventListener('reload', () => {
+      try {
+        sessionStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            ...state,
+            orbit: state.freeCam
+              ? { pos: roundVec(cv.camera.position), target: roundVec(controls.target) }
+              : null,
+          })
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      location.reload();
+    });
+    es.addEventListener('error', () => {
+      hudLive.textContent = 'Disconnected';
+    });
+    es.addEventListener('connected', () => {
+      hudLive.textContent = 'Live Reload';
+    });
+  </script>
+</body>
+</html>

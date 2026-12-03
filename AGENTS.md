@@ -6,7 +6,7 @@
 开新片默认按以下 3 步闭环推进（严禁每集手写重复的构建/配音/混音脚本）：
 1. **导演一次性定稿**：`code-director` 统筹故事、节奏、镜头调度（先定清景别切换、纵深动线、跟拍/视线锚定与防站桩铁律，不依赖事后看拼板纠偏）；
 2. **Audio-First 配音定轴**：`voicestudio-narration` 先出旁白母带与精确时间码作为后续分镜时间基；
-3. **声明式装配 + 一键成片**：只产出 `episode.json`（引用 `style-library/` 风格包 + `worlds` / `world.layers` / `world-kits` + `callouts[]` + `sfx[]` + 相机原语，按需附 ≤100 行 `custom.js` 逃生舱），运行 `node tools/build-episode.mjs` 自动完成 `spatial-linter.mjs` 体检 → 渲染 → `sfx-library/` 自动贴帧混音（`-15 LUFS`）→ MP4 与可选 SRT 输出；默认不生成也不强制看 3×3 拼板（除非用户要求或传入 `--board`），直接交付 MP4。
+3. **声明式装配 + 一键成片**：只产出 `episode.json`（支持相对时长 `duration` 与 `shot + offset` 锚点，引用 `style-library/` 风格包 + `worlds` / `world.layers` / `world-kits` + `callouts[]` + `sfx[]` + 相机原语，按需附 ≤100 行 `custom.js` 逃生舱），局部高频精修用 `node tools/preview-studio.mjs` 本地实时预览，导出成片运行 `node tools/build-episode.mjs`（支持 `--cache` 镜头级增量缓存与 `--stage audio` 纯音频秒级重混）自动完成 `spatial-linter.mjs` 体检 → 渲染 → `sfx-library/` 自动贴帧混音（`-15 LUFS`）→ MP4 与可选 SRT 输出；默认不生成也不强制看 3×3 拼板（除非用户要求或传入 `--board`），直接交付 MP4。
 
 ## 按产物缺口路由（仅特例触发前置 LookDev）
 - **发明全新风格（不在 `style-library/` 内）**：缺 `visual-dna.json` → `visual-dna-extractor`；缺 `constraints.json` → `anti-slop-director`；缺已 `validate_tokens.py PASS` 的 `look-tokens.json` → `code-video-design-system`；若直接引用 `style-library/*.json`（如 `"style": "watercolor_hd2d"`），**跳过上述前置 LookDev，零额外 Token 直接开拍**。

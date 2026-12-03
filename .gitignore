@@ -5,6 +5,7 @@ node_modules/
 
 # Scratch & temp dirs
 .codex_work/
+.cache/
 .tmp*/
 
 # Media renders & audio deliverables
