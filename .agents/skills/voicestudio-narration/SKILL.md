@@ -14,6 +14,9 @@ description: "本地 VoiceStudio（VoxCPM2）旁白与可控情感配音全流�
 1. 检查本地服务健康状态与可用声线：
    - `GET http://127.0.0.1:3900/health`（未启动时先运行 `D:\Program\VoiceStudio\VoiceStudio.exe`）
    - `GET http://127.0.0.1:3900/profiles`（确认 `profile_id`、参考音路径与语言；**工作区默认音色为 `主持人（激昂）` `ceb00d31`（无损 `.wav`，`tempo 1.22x`、`pause_scale 0.72`）**，除非本期明确另行指定，否则不再选用其他音色；不可用先排查，不静默切换其他 TTS）
+2. **批量生成显存与响应防坑**：
+   - VoiceStudio 合成接口成功时直接返回原始 `RIFF` WAV 二进制流，客户端须直接按二进制落盘（勿按 JSON 解析），并做好单句已存在即跳过的断点续跑；
+   - 批量合成前先关闭占显存的本地 3D 预览页，且**严禁在相邻句子之间调用 `/system/flush-memory`**（保持 VoxCPM2 权重常驻 CUDA，避免每句触发 3–5 分钟冷重载；仅在真实 OOM/报错时清理重试）。
 
 ---
 

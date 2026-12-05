@@ -1,0 +1,21 @@
+{
+  "hdri": {
+    "kloofendal_48d_partly_cloudy_puresky": {
+      "file": "hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr",
+      "source": "polyhaven",
+      "license": "CC0",
+      "res": "1k",
+      "bytes": 1435119
+    }
+  },
+  "textures": {},
+  "models": {
+    "wooden_table_02": {
+      "file": "models/wooden_table_02/wooden_table_02_1k.gltf",
+      "source": "polyhaven",
+      "license": "CC0",
+      "res": "1k",
+      "bytes": 485316
+    }
+  }
+}

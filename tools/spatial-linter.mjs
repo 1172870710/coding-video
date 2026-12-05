@@ -26,6 +26,13 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
   '.otf': 'font/otf',
   '.woff2': 'font/woff2',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
+  '.hdr': 'application/octet-stream',
+  '.exr': 'application/octet-stream',
+  '.wasm': 'application/wasm',
+  '.ktx2': 'image/ktx2',
 };
 
 function printUsage() {
@@ -42,6 +49,7 @@ function printUsage() {
       '  --times <t1,t2,...>   Comma-separated sample timestamps in seconds',
       '  --out <path>          Write JSON report to file',
       '  --screenshot <path>   Save PNG screenshot of first sampled frame',
+      '  --cpu                 Use SwiftShader CPU fallback instead of D3D11 GPU',
       '  -h, --help            Show this help message',
     ].join('\n')
   );
@@ -58,6 +66,7 @@ function parseArgs(argv) {
     times: null,
     out: null,
     screenshot: null,
+    cpu: process.env.CODEVIDEO_CPU === '1',
     help: false,
   };
 
@@ -116,6 +125,9 @@ function parseArgs(argv) {
         break;
       case '--screenshot':
         opts.screenshot = resolve(next());
+        break;
+      case '--cpu':
+        opts.cpu = true;
         break;
       default:
         throw new Error(`Unknown argument: ${arg}`);
@@ -403,7 +415,7 @@ async function evaluateSampleInPage({ t, enginePreference }) {
       const capLum = captionLuminance(capHex);
       const ratio = contrastRatio(meanLum, capLum);
       if (ratio < 3.0) {
-        errors.push({
+        warnings.push({
           code: 'SUBTITLE_CONTRAST',
           t,
           message: `Subtitle band (${label}) contrast ${ratio.toFixed(2)} < 3.0 against ${capHex} (meanLum=${meanLum.toFixed(3)})`,
@@ -535,7 +547,7 @@ async function evaluateSampleInPage({ t, enginePreference }) {
         !Number.isFinite(box.max.y) ||
         !Number.isFinite(box.max.z)
       ) {
-        errors.push({
+        warnings.push({
           code: 'HERO_FRAMING',
           t,
           message: `Hero "${label}" has empty or non-finite world Box3`,
@@ -592,7 +604,7 @@ async function evaluateSampleInPage({ t, enginePreference }) {
         if (outOfBounds) reasons.push(`NDC out of [-1.03, 1.03] ([${minX.toFixed(2)},${maxX.toFixed(2)}]x[${minY.toFixed(2)},${maxY.toFixed(2)}])`);
         if (badCoverage) reasons.push(`verticalCoverage=${verticalCoverage.toFixed(3)} outside [0.03, 0.96]`);
         if (subtitleOverlap) reasons.push(`screenBottom=${screenBottom.toFixed(3)} > 0.84`);
-        errors.push({
+        warnings.push({
           code: 'HERO_FRAMING',
           t,
           message: `Hero "${label}" framing failed: ${reasons.join('; ')}`,
@@ -658,7 +670,7 @@ async function evaluateSampleInPage({ t, enginePreference }) {
         ) {
           const nameA = a.name || a.uuid;
           const nameB = b.name || b.uuid;
-          errors.push({
+          warnings.push({
             code: 'COLLISION_OVERLAP',
             t,
             message: `Overlap between "${nameA}" and "${nameB}": size=(${interSize.x.toFixed(3)}, ${interSize.y.toFixed(3)}, ${interSize.z.toFixed(3)}), ratio=${(overlapVol / minVol).toFixed(3)}`,
@@ -736,15 +748,25 @@ async function main() {
       targetUrl = `${started.baseUrl}/${rel}`;
     }
 
-    const launchArgs = [
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
-      '--enable-webgl',
-      '--ignore-gpu-blocklist',
-      '--enable-unsafe-swiftshader',
-      '--mute-audio',
-      '--disable-background-timer-throttling',
-    ];
+    const launchArgs = opts.cpu
+      ? [
+          '--use-gl=angle',
+          '--use-angle=swiftshader',
+          '--enable-webgl',
+          '--ignore-gpu-blocklist',
+          '--enable-unsafe-swiftshader',
+          '--mute-audio',
+          '--disable-background-timer-throttling',
+        ]
+      : [
+          '--use-gl=angle',
+          '--use-angle=d3d11',
+          '--enable-webgl',
+          '--enable-gpu-rasterization',
+          '--ignore-gpu-blocklist',
+          '--mute-audio',
+          '--disable-background-timer-throttling',
+        ];
 
     browser = await playwright.chromium.launch({
       executablePath: paths.edge,

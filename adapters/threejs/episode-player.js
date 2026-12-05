@@ -6,6 +6,7 @@ import {
   loadLookTokens,
 } from './frame-shell.js';
 import { createActorRig } from './actor-rig.js';
+import { loadGLB, loadHDRI, loadPBRMaterial } from './asset-loader.js';
 import { repeatInstanced } from './scene-primitives.js';
 import { normalizeEpisodeTimeline } from './timeline-normalize.js';
 import { buildOrbitKit, buildTownKit } from './world-kits/index.js';
@@ -133,10 +134,13 @@ export function aimAtScreenPoint(
   return [tx, ty];
 }
 
-function resolveObjectRef(ref, { anchors = {}, actors = {}, scene = null } = {}) {
+function resolveObjectRef(ref, { anchors = {}, actors = {}, models = {}, scene = null } = {}) {
   if (!ref || typeof ref !== 'string') return null;
   if (ref.startsWith('actor:')) {
     return actors?.[ref.slice(6)]?.root ?? null;
+  }
+  if (ref.startsWith('model:')) {
+    return models?.[ref.slice(6)]?.root ?? null;
   }
   if (ref.startsWith('object:')) {
     return scene?.getObjectByName(ref.slice(7)) ?? null;
@@ -144,6 +148,7 @@ function resolveObjectRef(ref, { anchors = {}, actors = {}, scene = null } = {})
   const anchorHit = anchors?.[ref];
   if (anchorHit?.isObject3D) return anchorHit;
   if (actors?.[ref]?.root) return actors[ref].root;
+  if (models?.[ref]?.root) return models[ref].root;
   return scene?.getObjectByName(ref) ?? null;
 }
 
@@ -176,6 +181,14 @@ function resolvePoint(spec, anchors = {}, fallback = [0, 0, 0], context = {}) {
       if (rig?.root) {
         rig.root.updateWorldMatrix(true, false);
         return rig.root.getWorldPosition(out);
+      }
+      return out;
+    }
+    if (spec.startsWith('model:')) {
+      const mdl = context.models?.[spec.slice(6)];
+      if (mdl?.root) {
+        mdl.root.updateWorldMatrix(true, false);
+        return mdl.root.getWorldPosition(out);
       }
       return out;
     }
@@ -486,7 +499,7 @@ function createWorldCallout(spec, calloutPalette = {}) {
   const textCol = spec.color ?? calloutPalette.text ?? '#1D2A38';
   const subCol = spec.subColor ?? calloutPalette.subtext ?? '#4C5E72';
 
-  if (variant !== 'ink') {
+  if (variant !== 'ink' && variant !== 'diegetic') {
     const pad = 14;
     const rad = variant === 'badge' ? (ch - pad * 2) * 0.5 : 22;
     ctx.fillStyle = bgCol;
@@ -500,11 +513,12 @@ function createWorldCallout(spec, calloutPalette = {}) {
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const fontSize = Math.max(30, Math.min(56, Math.round(420 / Math.max(5, title.length * 0.58))));
+  const fontSize = Math.max(30, Math.min(58, Math.round(420 / Math.max(5, title.length * 0.58))));
   ctx.font = `700 ${fontSize}px "Segoe UI", Arial, sans-serif`;
-  if (variant === 'ink') {
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = borderCol;
+  if (variant === 'ink' || variant === 'diegetic') {
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = variant === 'diegetic' ? 9 : 10;
+    ctx.strokeStyle = spec.stroke ?? (variant === 'diegetic' ? 'rgba(12, 18, 28, 0.85)' : borderCol);
     ctx.strokeText(title, cw * 0.5, subtext ? ch * 0.38 : ch * 0.5);
     ctx.fillStyle = spec.color ?? '#F7F4EA';
   } else {
@@ -514,8 +528,23 @@ function createWorldCallout(spec, calloutPalette = {}) {
 
   if (subtext) {
     ctx.font = '600 28px "Segoe UI", Arial, sans-serif';
-    ctx.fillStyle = variant === 'ink' ? '#D4DFE8' : subCol;
+    if (variant === 'diegetic') {
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = spec.stroke ?? 'rgba(12, 18, 28, 0.82)';
+      ctx.strokeText(subtext, cw * 0.5, ch * 0.72);
+    }
+    ctx.fillStyle = variant === 'ink' || variant === 'diegetic' ? spec.subColor ?? '#D4DFE8' : subCol;
     ctx.fillText(subtext, cw * 0.5, ch * 0.72);
+  }
+
+  if (variant === 'diegetic' && spec.rule !== false) {
+    ctx.strokeStyle = spec.ruleColor ?? spec.color ?? 'rgba(247, 244, 234, 0.65)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cw * 0.16, ch - 12);
+    ctx.lineTo(cw * 0.84, ch - 12);
+    ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -530,8 +559,9 @@ function createWorldCallout(spec, calloutPalette = {}) {
   const mat = new THREE.MeshBasicMaterial({
     map: tex,
     transparent: true,
-    depthTest: true,
+    depthTest: spec.depthTest !== false,
     depthWrite: false,
+    fog: variant === 'diegetic' ? spec.fog !== false : spec.fog === true,
     side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -657,7 +687,7 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
   const rawEpisode = await epRes.json();
   const episode = normalizeEpisodeTimeline(rawEpisode);
 
-  // Optional preset style pack (e.g. "watercolor_hd2d" -> /style-library/watercolor_hd2d.json)
+  // Optional preset style pack (legacy / custom JSON path only)
   let styleObj = {};
   if (typeof episode.style === 'string' && episode.style.trim()) {
     const rawStyle = episode.style.trim();
@@ -666,10 +696,11 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
         ? new URL(rawStyle, resolvedEpisodeUrl).href
         : new URL(`/style-library/${rawStyle}.json`, baseHref).href;
     const styleRes = await fetch(styleUrl);
-    if (!styleRes.ok) {
+    if (styleRes.ok) {
+      styleObj = await styleRes.json();
+    } else if (rawStyle.includes('/') || rawStyle.endsWith('.json')) {
       throw new Error(`Failed to load style "${rawStyle}" (${styleRes.status}): ${styleUrl}`);
     }
-    styleObj = await styleRes.json();
   }
 
   let tokensUrlArg;
@@ -697,6 +728,13 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
       Object.assign(tokens, mergedTokens);
 
       applyRendererTokens(renderer, scene, tokens);
+      const envCfg = isPlainObject(episode.environment) ? episode.environment : {};
+      if (envCfg.hdri && tokens?.postprocess?.tone_mapping === undefined && tokens?.postprocess?.toneMapping === undefined) {
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      }
+      if (envCfg.exposure !== undefined) {
+        renderer.toneMappingExposure = Number(envCfg.exposure);
+      }
       if (tokens?.camera?.fov && camera.isPerspectiveCamera) {
         camera.fov = Number(tokens.camera.fov);
         camera.updateProjectionMatrix();
@@ -709,12 +747,12 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
         renderer.setClearColor(rootBackground, 1);
       }
 
-      // 1. Lighting & optional procedural IBL
+      // 1. Lighting & HDRI / procedural IBL
       const lightCfg = deepMerge(styleObj.lighting ?? {}, episode.lighting ?? {});
       const hemi = new THREE.HemisphereLight(
         lightCfg.sky ?? '#e8f1fb',
         lightCfg.ground ?? '#8a7f72',
-        Number(lightCfg.hemiIntensity ?? 0.95)
+        Number(lightCfg.hemiIntensity ?? (envCfg.hdri ? 0.35 : 0.95))
       );
       scene.add(hemi);
 
@@ -740,7 +778,16 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
       scene.add(sun);
 
       let envHandle = null;
-      if (lightCfg.ibl !== false) {
+      if (envCfg.hdri) {
+        envHandle = await loadHDRI(envCfg.hdri, renderer, {
+          scene,
+          baseUrl: resolvedEpisodeUrl,
+          asBackground: envCfg.asBackground === true,
+          backgroundBlurriness: Number(envCfg.backgroundBlurriness ?? 0),
+          backgroundIntensity: Number(envCfg.backgroundIntensity ?? 1),
+          environmentIntensity: Number(envCfg.environmentIntensity ?? 1),
+        });
+      } else if (lightCfg.ibl !== false) {
         const iblOpts = isPlainObject(lightCfg.ibl) ? lightCfg.ibl : {};
         envHandle = createProceduralEnv(renderer, iblOpts);
         scene.environment = envHandle.envMap;
@@ -825,6 +872,8 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
         if (entry.background) {
           scene.background = new THREE.Color(entry.background);
           renderer.setClearColor(entry.background, 1);
+        } else if (envCfg.asBackground === true && envHandle?.envMap) {
+          scene.background = envHandle.envMap;
         } else {
           scene.background = null;
         }
@@ -884,6 +933,58 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
         actors[spec.id] = rig;
       }
 
+      // 3.2 External GLB / glTF Models
+      const models = {};
+      const modelSpecs = Array.isArray(episode.models) ? episode.models : [];
+      for (const spec of modelSpecs) {
+        if (!spec || !spec.id || !spec.src) continue;
+        const loaded = await loadGLB(spec.src, {
+          baseUrl: resolvedEpisodeUrl,
+          targetHeight: spec.targetHeight ?? null,
+          targetWidth: spec.targetWidth ?? null,
+          scale: spec.scale ?? 1,
+          groundY: spec.groundY === undefined ? 0 : spec.groundY,
+          centerXZ: spec.centerXZ !== false,
+          rotateY: spec.rotateY ?? 0,
+          castShadow: spec.castShadow !== false,
+          receiveShadow: spec.receiveShadow !== false,
+          materialOverrides: spec.materialOverrides ?? null,
+          name: spec.id,
+        });
+        const isHeroModel = spec.role === 'hero' || spec.isHero === true || spec.lintRole === 'hero';
+        loaded.root.userData.lintRole = spec.lintRole ?? (isHeroModel ? 'hero' : 'prop');
+        if (isHeroModel) {
+          loaded.root.userData.isHero = true;
+        }
+        const modelAnchors = spec.world && worldEntries[spec.world]?.anchors
+          ? { ...anchors, ...worldEntries[spec.world].anchors }
+          : anchors;
+        const mPos = resolvePoint(
+          { anchor: spec.anchor, offset: spec.offset },
+          modelAnchors,
+          Array.isArray(spec.position) ? spec.position : [0, 0, 0]
+        );
+        if (Array.isArray(spec.position) && !spec.anchor) {
+          mPos.set(Number(spec.position[0]) || 0, Number(spec.position[1]) || 0, Number(spec.position[2]) || 0);
+        }
+        loaded.root.position.copy(mPos);
+        if (Array.isArray(spec.rotation) && spec.rotation.length >= 3) {
+          loaded.root.rotation.set(
+            Number(spec.rotation[0]) || 0,
+            Number(spec.rotation[1]) || 0,
+            Number(spec.rotation[2]) || 0
+          );
+        } else if (spec.rotationY !== undefined) {
+          loaded.root.rotation.y = Number(spec.rotationY) || 0;
+        }
+        if (spec.visible === false) {
+          loaded.root.visible = false;
+        }
+        const targetParent = spec.world && worldEntries[spec.world]?.group ? worldEntries[spec.world].group : scene;
+        targetParent.add(loaded.root);
+        models[spec.id] = loaded;
+      }
+
       // 3.5 Declarative 3D World-Space Callouts
       const calloutItems = [];
       const calloutSpecs = Array.isArray(episode.callouts) ? episode.callouts : [];
@@ -910,8 +1011,10 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
             worlds: worldEntries,
             anchors: activeAnchors,
             actors,
+            models,
             width,
             height,
+            assetLoader: { loadHDRI, loadGLB, loadPBRMaterial },
             cameraUtils: { aimAtScreenPoint, evaluateShotTime },
           });
         }
@@ -927,7 +1030,7 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
         timeline.shots = activeShots;
       }
 
-      const pointCtx = { actors, scene };
+      const pointCtx = { actors, models, scene };
       const camPos = new THREE.Vector3();
       const camTarget = new THREE.Vector3();
       const endPos = new THREE.Vector3();
@@ -969,7 +1072,7 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
           camTarget.lerp(endTarget, u);
         }
 
-        const follow = resolveFollowObject(shot.follow, { anchors: activeAnchors, actors, scene });
+        const follow = resolveFollowObject(shot.follow, { anchors: activeAnchors, actors, models, scene });
         if (follow?.object) {
           follow.object.updateWorldMatrix(true, false);
           if (follow.space === 'local') {
@@ -1028,6 +1131,39 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
         }
       }
 
+      const shakeTarget = new THREE.Vector3();
+      function applyCameraShake(shot, localT) {
+        const cfg = shot?.shake;
+        if (!cfg) return;
+        const opts = typeof cfg === 'number' ? { intensity: cfg } : cfg;
+        const intensity = Number(opts?.intensity ?? 0);
+        const at = Number(opts?.at ?? 0) || 0;
+        if (!Number.isFinite(intensity) || intensity <= 0 || localT < at) return;
+        const freq = Number(opts?.freq ?? 28) || 28;
+        const decay = Number(opts?.decay ?? 3.5);
+        const dt = Math.max(0, localT - at);
+        const env = intensity * Math.exp(-Math.max(0, decay) * dt);
+        if (env < 1e-5) return;
+        const phase = dt * freq;
+        const ox = Math.sin(phase * 1.0) * env;
+        const oy = Math.cos(phase * 1.37) * env * 0.75;
+        const oz = Math.sin(phase * 0.73) * env * 0.45;
+        camera.position.x += ox;
+        camera.position.y += oy;
+        camera.position.z += oz;
+        shakeTarget.copy(camTarget);
+        shakeTarget.x += ox * 0.45;
+        shakeTarget.y += oy * 0.45;
+        shakeTarget.z += oz * 0.25;
+        camera.lookAt(shakeTarget);
+        if (Number.isFinite(shot.roll) && shot.roll !== 0) {
+          camera.rotateZ(Number(shot.roll));
+        }
+        camera.updateMatrixWorld(true);
+      }
+
+      let lastCustomMeta = null;
+
       return {
         update(qt, meta) {
           const shot =
@@ -1058,6 +1194,7 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
             : { actionLocalT: localT, actionGlobalT: qt, isHitStop: false };
 
           applyShotCamera(shot, u);
+          applyCameraShake(shot, localT);
           if (typeof window !== 'undefined' && window.__codeVideo) {
             window.__codeVideo.camTarget = [
               Number(camTarget.x.toFixed(3)),
@@ -1104,6 +1241,26 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
             }
           }
 
+          // Update external GLB/glTF models (visibility + deterministic skeletal animation)
+          for (const spec of modelSpecs) {
+            const loaded = models[spec.id];
+            if (!loaded) continue;
+            const inWorld = !spec.world || spec.world === activeWorldName;
+            const explicitVis = shot?.modelVisible?.[spec.id];
+            loaded.root.visible = inWorld && explicitVis !== false && spec.visible !== false;
+            if (!loaded.root.visible) continue;
+
+            const animCfg = shot?.modelAnim?.[spec.id] ?? spec.animation;
+            if (animCfg && loaded.mixer) {
+              const animObj = isPlainObject(animCfg) ? animCfg : { clip: animCfg };
+              const tBase = animObj.globalTime ? timeEval.actionGlobalT : timeEval.actionLocalT;
+              loaded.setAnimationTime(animObj.clip ?? 0, tBase + (Number(animObj.offset) || 0), {
+                loop: animObj.loop !== false,
+                timeScale: Number(animObj.speed ?? 1),
+              });
+            }
+          }
+
           let customRan = false;
           const customMeta = {
             ...meta,
@@ -1114,6 +1271,7 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
             actionGlobalT: timeEval.actionGlobalT,
             isHitStop: timeEval.isHitStop,
           };
+          lastCustomMeta = customMeta;
           if (typeof customCtrl === 'function') {
             customCtrl(timeEval.actionGlobalT, customMeta);
             customRan = true;
@@ -1124,13 +1282,14 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
 
           if (customRan && shot && (shot.follow || shot.screenAnchor)) {
             applyShotCamera(shot, u);
-          if (typeof window !== 'undefined' && window.__codeVideo) {
-            window.__codeVideo.camTarget = [
-              Number(camTarget.x.toFixed(3)),
-              Number(camTarget.y.toFixed(3)),
-              Number(camTarget.z.toFixed(3)),
-            ];
-          }
+            applyCameraShake(shot, localT);
+            if (typeof window !== 'undefined' && window.__codeVideo) {
+              window.__codeVideo.camTarget = [
+                Number(camTarget.x.toFixed(3)),
+                Number(camTarget.y.toFixed(3)),
+                Number(camTarget.z.toFixed(3)),
+              ];
+            }
           }
 
           // Update declarative 3D callouts
@@ -1164,9 +1323,17 @@ export async function bootEpisode({ episodeUrl, customUrl, canvas } = {}) {
             item.mesh.position.copy(calloutPos);
           }
         },
+        ...(customCtrl && typeof customCtrl.render === 'function'
+          ? {
+              render(qt, meta) {
+                customCtrl.render(lastCustomMeta?.actionGlobalT ?? qt, lastCustomMeta ?? meta);
+              },
+            }
+          : {}),
         dispose() {
           customCtrl?.dispose?.();
           for (const rig of Object.values(actors)) rig.dispose();
+          for (const mdl of Object.values(models)) mdl.dispose();
           for (const item of calloutItems) item.dispose();
           for (const entry of Object.values(worldEntries)) entry.built?.dispose?.();
           envHandle?.dispose?.();

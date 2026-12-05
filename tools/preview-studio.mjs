@@ -30,6 +30,13 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
   '.otf': 'font/otf',
   '.woff2': 'font/woff2',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
+  '.hdr': 'application/octet-stream',
+  '.exr': 'application/octet-stream',
+  '.wasm': 'application/wasm',
+  '.ktx2': 'image/ktx2',
 };
 
 function printUsage() {
@@ -297,7 +304,7 @@ async function main() {
     }, 150);
   };
 
-  for (const watchDir of [projectDir, resolve(WORKSPACE_ROOT, 'style-library')]) {
+  for (const watchDir of [projectDir]) {
     if (await isDir(watchDir)) {
       try {
         const w = watch(watchDir, { recursive: true }, (_eventType, filename) => {

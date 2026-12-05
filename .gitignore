@@ -29,5 +29,11 @@ projects/*
 projects/_archive/*
 !projects/_archive/.gitkeep
 
-# Machine-specific local tool paths (see tools/paths.example.json)
+# Local downloaded CC0 3D asset binaries (index.json stays tracked)
+assets-library/hdri/
+assets-library/textures/
+assets-library/models/
+
+# Machine-specific local tool paths & local binaries (see tools/paths.example.json)
 tools/paths.json
+tools/bin/

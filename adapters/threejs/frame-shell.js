@@ -13,6 +13,7 @@ export {
   createProceduralEnv,
 } from './scene-primitives.js';
 export { buildTownKit, buildOrbitKit } from './world-kits/index.js';
+export { loadHDRI, loadGLB, loadPBRMaterial, resolveAssetRef } from './asset-loader.js';
 export { bootEpisode, aimAtScreenPoint, evaluateShotTime, normalizeEpisodeTimeline } from './episode-player.js';
 
 const TONE_MAP = {

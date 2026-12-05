@@ -34,6 +34,13 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
   '.otf': 'font/otf',
   '.woff2': 'font/woff2',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
+  '.hdr': 'application/octet-stream',
+  '.exr': 'application/octet-stream',
+  '.wasm': 'application/wasm',
+  '.ktx2': 'image/ktx2',
 };
 
 function printUsage() {
@@ -62,6 +69,9 @@ function printUsage() {
       '  --shots <id1,id2>      Render only selected shot IDs slice',
       '  --board                Also generate 3x3 media_preview.py board (off by default)',
       '  --no-board             Disable 3x3 board (default; kept for compatibility)',
+      '  --cpu                  Use SwiftShader CPU fallback instead of D3D11 GPU',
+      '  --workers <n>          Total parallel tabs for --stage frames (default: 4 GPU / 1 CPU, range 1..8)',
+      '  --browsers <n>         Independent Edge processes for --stage frames (default: 2 GPU / 1 CPU, range 1..4)',
       '  -h, --help             Show help',
     ].join('\n')
   );
@@ -87,6 +97,9 @@ function parseArgs(argv) {
     draft: false,
     shots: null,
     board: false,
+    cpu: process.env.CODEVIDEO_CPU === '1',
+    workers: null,
+    browsers: null,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -170,6 +183,25 @@ function parseArgs(argv) {
       case '--no-board':
         opts.board = false;
         break;
+      case '--cpu':
+        opts.cpu = true;
+        break;
+      case '--workers': {
+        const w = Number(next());
+        if (!Number.isFinite(w) || w < 1) {
+          throw new Error(`Invalid --workers "${w}". Expected positive integer 1..8`);
+        }
+        opts.workers = Math.max(1, Math.min(8, Math.round(w)));
+        break;
+      }
+      case '--browsers': {
+        const b = Number(next());
+        if (!Number.isFinite(b) || b < 1) {
+          throw new Error(`Invalid --browsers "${b}". Expected positive integer 1..4`);
+        }
+        opts.browsers = Math.max(1, Math.min(4, Math.round(b)));
+        break;
+      }
       default:
         throw new Error(`Unknown argument: ${arg}`);
     }
@@ -533,6 +565,20 @@ async function mixEpisodeAudio({ ffmpegPath, episode, episodeId, projectDir, ran
   return { mixedWav };
 }
 
+async function resolveAssetDiskPath(ref, kind, projectDir, assetsIndex) {
+  if (!ref || typeof ref !== 'string') return null;
+  const trimmed = ref.trim();
+  if (!trimmed || trimmed.startsWith('http://') || trimmed.startsWith('https://')) return null;
+  if (trimmed.startsWith('/')) return resolve(WORKSPACE_ROOT, trimmed.slice(1));
+  if (trimmed.startsWith('assets-library/')) return resolve(WORKSPACE_ROOT, trimmed);
+  if (trimmed.startsWith('./') || trimmed.startsWith('../') || trimmed.includes('/') || /\.(hdr|exr|glb|gltf)$/i.test(trimmed)) {
+    return resolve(projectDir, trimmed);
+  }
+  const entry = assetsIndex?.[kind]?.[trimmed];
+  if (entry?.file) return resolve(WORKSPACE_ROOT, 'assets-library', entry.file);
+  return null;
+}
+
 async function computeShotCachePlan({ episode, projectDir, width, height, fps, mode, duration, cacheDir, framesDir }) {
   const shots = Array.isArray(episode.shots) ? episode.shots : [];
   let styleFileHash = null;
@@ -553,8 +599,23 @@ async function computeShotCachePlan({ episode, projectDir, width, height, fps, m
     ? await hashFileIfExists(resolve(projectDir, episode.custom))
     : null;
 
+  const assetsIndexFile = resolve(WORKSPACE_ROOT, 'assets-library', 'index.json');
+  const assetsIndex = (await isFile(assetsIndexFile))
+    ? JSON.parse(await readFile(assetsIndexFile, 'utf8'))
+    : {};
+  const hdriPath = await resolveAssetDiskPath(episode.environment?.hdri, 'hdri', projectDir, assetsIndex);
+  const hdriFileHash = hdriPath ? await hashFileIfExists(hdriPath) : null;
+
+  const modelSpecs = Array.isArray(episode.models) ? episode.models : [];
+  const modelFileHashes = [];
+  for (const m of modelSpecs) {
+    if (!m?.src) continue;
+    const mPath = await resolveAssetDiskPath(m.src, 'models', projectDir, assetsIndex);
+    modelFileHashes.push({ id: m.id ?? null, hash: mPath ? await hashFileIfExists(mPath) : null });
+  }
+
   const globalVisualConfig = {
-    cacheVersion: 1,
+    cacheVersion: 2,
     width,
     height,
     fps,
@@ -565,9 +626,13 @@ async function computeShotCachePlan({ episode, projectDir, width, height, fps, m
     tokensFileHash,
     tokensOverride: episode.tokensOverride ?? null,
     background: episode.background ?? null,
+    environment: episode.environment ?? null,
+    hdriFileHash,
     lighting: episode.lighting ?? null,
     worldMaterials: episode.worldMaterials ?? null,
     actors: episode.actors ?? [],
+    models: modelSpecs,
+    modelFileHashes,
     customJsHash,
   };
 
@@ -989,6 +1054,7 @@ async function main() {
 
       if (!opts.skipLint) {
         const lintArgs = [LINTER_SCRIPT, '--url', playerUrl];
+        if (opts.cpu) lintArgs.push('--cpu');
         if (opts.shots && opts.shots.length > 0 && opts.mode !== 'walkthrough') {
           const tA = (rangeStart + Math.min(0.05, duration * 0.1)).toFixed(3);
           const tB = (rangeStart + duration * 0.5).toFixed(3);
@@ -1022,24 +1088,37 @@ async function main() {
       }
 
       const needsBrowser = !cachePlan || cachePlan.misses > 0;
+      let playwright = null;
+      let launchArgs = null;
       let page = null;
       let canvas = null;
       const pageErrors = [];
 
       if (needsBrowser) {
-        const playwright = await loadPlaywright(paths.playwright_node_modules);
+        playwright = await loadPlaywright(paths.playwright_node_modules);
+        launchArgs = opts.cpu
+          ? [
+              '--use-gl=angle',
+              '--use-angle=swiftshader',
+              '--enable-webgl',
+              '--ignore-gpu-blocklist',
+              '--enable-unsafe-swiftshader',
+              '--mute-audio',
+              '--disable-background-timer-throttling',
+            ]
+          : [
+              '--use-gl=angle',
+              '--use-angle=d3d11',
+              '--enable-webgl',
+              '--enable-gpu-rasterization',
+              '--ignore-gpu-blocklist',
+              '--mute-audio',
+              '--disable-background-timer-throttling',
+            ];
         browser = await playwright.chromium.launch({
           executablePath: paths.edge,
           headless: true,
-          args: [
-            '--use-gl=angle',
-            '--use-angle=swiftshader',
-            '--enable-webgl',
-            '--ignore-gpu-blocklist',
-            '--enable-unsafe-swiftshader',
-            '--mute-audio',
-            '--disable-background-timer-throttling',
-          ],
+          args: launchArgs,
         });
 
         page = await browser.newPage({
@@ -1167,10 +1246,63 @@ async function main() {
         };
       } else if (opts.stage === 'frames') {
         await mkdir(framesDir, { recursive: true });
-        for (let i = 0; i < totalFrames; i += 1) {
-          await page.evaluate((timeSec) => window.__renderAt(timeSec), rangeStart + i / fps);
-          const jpegBuf = await canvas.screenshot({ type: 'jpeg', quality: 92 });
-          await writeFile(resolve(framesDir, `f_${String(i).padStart(5, '0')}.jpg`), jpegBuf);
+        const requestedWorkers = opts.workers ?? (opts.cpu ? 1 : 4);
+        const workerCount = Math.max(1, Math.min(8, requestedWorkers, Math.max(1, Math.floor(totalFrames / 30))));
+        const requestedBrowsers = opts.browsers ?? (opts.cpu ? 1 : 2);
+        const browserCount = Math.max(1, Math.min(4, requestedBrowsers, workerCount));
+        const extraPages = [];
+        const extraBrowsers = [];
+        try {
+          const browserPool = [browser];
+          for (let b = 1; b < browserCount; b += 1) {
+            const extraB = await playwright.chromium.launch({
+              executablePath: paths.edge,
+              headless: true,
+              args: launchArgs,
+            });
+            extraBrowsers.push(extraB);
+            browserPool.push(extraB);
+          }
+
+          const workers = [{ page, canvas }];
+          for (let w = 1; w < workerCount; w += 1) {
+            const targetBrowser = browserPool[w % browserCount];
+            const wPage = await targetBrowser.newPage({
+              viewport: { width, height },
+              deviceScaleFactor: 1,
+            });
+            wPage.on('pageerror', (err) => pageErrors.push(err?.message ?? String(err)));
+            wPage.on('console', (msg) => {
+              if (msg.type() === 'error') pageErrors.push(msg.text());
+            });
+            extraPages.push(wPage);
+            await wPage.goto(playerUrl, { waitUntil: 'load', timeout: 30000 });
+            await wPage.waitForFunction(() => typeof window.__renderAt === 'function', null, { timeout: 18000 });
+            workers.push({ page: wPage, canvas: wPage.locator('#frame') });
+          }
+
+          const chunkSize = Math.ceil(totalFrames / workerCount);
+          await Promise.all(
+            workers.map(async (worker, wIdx) => {
+              const startIdx = wIdx * chunkSize;
+              const endIdx = Math.min(totalFrames, startIdx + chunkSize);
+              const pendingWrites = [];
+              for (let i = startIdx; i < endIdx; i += 1) {
+                await worker.page.evaluate((timeSec) => window.__renderAt(timeSec), rangeStart + i / fps);
+                const jpegBuf = await worker.canvas.screenshot({ type: 'jpeg', quality: 92 });
+                pendingWrites.push(writeFile(resolve(framesDir, `f_${String(i).padStart(5, '0')}.jpg`), jpegBuf));
+                if (pendingWrites.length >= 8) {
+                  await Promise.all(pendingWrites.splice(0, 4));
+                }
+              }
+              if (pendingWrites.length > 0) {
+                await Promise.all(pendingWrites);
+              }
+            })
+          );
+        } finally {
+          await Promise.all(extraPages.map((p) => p.close().catch(() => {})));
+          await Promise.all(extraBrowsers.map((b) => b.close().catch(() => {})));
         }
         if (pageErrors.length > 0) {
           throw new Error(`Browser errors during render: ${pageErrors.join(' | ')}`);
@@ -1189,6 +1321,9 @@ async function main() {
             width,
             height,
             duration,
+            gpu: !opts.cpu,
+            browsers: browserCount,
+            workers: workerCount,
             ...(rangeStart > 0 ? { rangeStart } : {}),
             ...(opts.draft ? { draft: true } : {}),
             lintStatus,
